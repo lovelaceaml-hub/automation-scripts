@@ -1,0 +1,5 @@
+.DS_Store
+*.log
+heartbeats.jsonl
+_archive/.timesheet_state
+node_modules/

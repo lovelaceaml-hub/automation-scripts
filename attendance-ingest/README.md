@@ -1,0 +1,48 @@
+# MPG Attendance Auto-Ingest
+
+Closes the last mile of the Zoom pipeline: the daily participant CSVs that
+`~/Documents/zoom_participant_reports.py` already drops into Drive →
+`IWBA - Las Vegas Work Mission/MPG Zoom Reports/` get ingested into the
+**2026 Morning Prayer Gathering Attendance** sheet automatically. No more
+hand-entering ~22 checkmarks every morning (~300+ times a year).
+
+It's a Google Apps Script bound to the attendance spreadsheet, so it runs in
+Google's cloud on a daily trigger — it works even when the Mac is asleep
+(unlike the launchd jobs).
+
+## One-time setup (~2 minutes)
+
+1. Open the [attendance spreadsheet](https://docs.google.com/spreadsheets/d/13vqeM9MmKAAG3uXyQFBYMvNFrr3bMbZuP2s5flNwHVk/edit).
+2. **Extensions → Apps Script**. Delete whatever is in `Code.gs` and paste in
+   the entire contents of [`attendance_ingest.gs`](attendance_ingest.gs). Save.
+3. In the toolbar function dropdown pick **`setup`** and click **Run**.
+   Grant the access it asks for (Sheets + Drive, your own account).
+
+That one run ingests the last 14 days of CSVs and installs a **daily 10 AM
+trigger** (an hour after the Mac's 9 AM job uploads the CSV, with the trigger
+retrying tomorrow if a day is ever missed — the 14-day lookback catches up).
+
+## How it works
+
+- Only files named `7-00 AM Prayer Gathering - YYYY-MM-DD.csv` are considered
+  (your old `DONE_participants_*.csv` files are ignored).
+- Participants' minutes are summed across drop/rejoin rows; anyone with
+  **≥ 5 minutes** gets a ✓ in the month tab under that day. (Verified against
+  your manual entry for Jul 2: identical 22/22, including excluding the
+  0-minute join.)
+- Zoom display names are normalized (strips `(Las Vegas)`, `| Las Vegas`,
+  `B./S./D.` prefixes) and then mapped through the **Name Map** tab, which is
+  seeded with every variant seen in the 2026 CSV history
+  (`D. Aaron` → Aaron Dixon, `Angelique Ramsey` → Angel Ramsey, …).
+- Unrecognized names (guests, `Zoom user`, `Chad Thomas`, `Simon Kwak`) land
+  in the **Needs Review** tab instead of failing silently. To fix one: add a
+  Name Map row, delete the review line, and run `ingestRecentReports` again.
+- The **Ingest Log** tab records every processed file — a file is never
+  ingested twice, and re-running never double-marks (✓ is only written into
+  empty cells).
+
+## Ongoing
+
+Nothing. Check **Needs Review** occasionally (new members and guests will
+show up there until you map them). If a month tab is ever missing, the log
+will say `month tab missing` and skip it harmlessly.

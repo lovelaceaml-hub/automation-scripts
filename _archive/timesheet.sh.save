@@ -1,0 +1,29 @@
+#!/bin/bash
+
+SSID=$(networksetup -getairportnetwork en0 | awk -F': ' '{print $2}')
+TARGET="GreathousePT"
+WEBAPP_URL="PASTE_YOUR_WEB_APP_URL_HERE"
+STATE_FILE="$HOME/.timesheet_state"
+TODAY=$(date '+%Y-%m-%d')
+DAY=$(date '+%A')
+TIME=$(date '+%H:%M')
+
+LAST_STATE=$(cat "$STATE_FILE" 2>/dev/null || echo "out|")
+LAST_STATUS=$(echo "$LAST_STATE" | cut -d'|' -f1)
+LAST_DATE=$(echo "$LAST_STATE" | cut -d'|' -f2)
+
+if [ "$SSID" = "$TARGET" ]; then
+  if [ "$LAST_STATUS" != "in" ] || [ "$LAST_DATE" != "$TODAY" ]; then
+    curl -s -X POST "$WEBAPP_URL" \
+      -H "Content-Type: application/json" \
+      -d "{\"type\":\"clockin\",\"date\":\"$TODAY\",\"day\":\"$DAY\",\"time\":\"$TIME\"}"
+    echo "in|$TODAY" > "$STATE_FILE"
+  fi
+else
+  if [ "$LAST_STATUS" = "in" ] && [ "$LAST_DATE" = "$TODAY" ]; then
+    curl -s -X POST "$WEBAPP_URL" \
+      -H "Content-Type: application/json" \
+      -d "{\"type\":\"clockout\",\"date\":\"$TODAY\",\"day\":\"$DAY\",\"time\":\"$TIME\"}"
+    echo "out|$TODAY" > "$STATE_FILE"
+  fi
+fihttps://script.google.com/macros/s/AKfycbwEYIG0MH3MNjKWd4LDrIb5a36Kzf7GkN3Bnfe7vulkOfkLUeWvLnADABtbvm5G0p-f/exe
