@@ -55,15 +55,15 @@ function setup() {
 }
 
 /* Lenient numeric parse: "5"->5, "About 12"->12, "Approx 100-200"->100,
-   "Two"->2, "Zero"/"None"/"O"->0, "Yes"/blank->null (excluded, not zero). */
+   "1,500"->1500, "3.5"->4, "Two"->2, "Zero"/"None"/"O"->0, "Yes"/blank->null. */
 function leni(v) {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return Math.round(v);
-  var s = String(v).trim().toLowerCase();
+  var s = String(v).trim().toLowerCase().replace(/,/g, ''); // drop thousands separators
   var words = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, none: 0, o: 0 };
   if (s in words) return words[s];
-  var m = s.match(/\d+/);
-  return m ? parseInt(m[0], 10) : null;
+  var m = s.match(/\d+(\.\d+)?/); // full number, not just the first digit run
+  return m ? Math.round(parseFloat(m[0])) : null;
 }
 
 function conditionBucket(raw) {
@@ -87,8 +87,20 @@ function refreshInsights() {
   var noChallenge = 0, withChallenge = 0;
   CHALLENGE_THEMES.forEach(function (t) { themes[t[0]] = 0; });
 
-  values.slice(1).forEach(function (row) {
+  // Dedup repeat submissions: keep only the LATEST row per person (form
+  // responses are chronological, so a later row wins), keyed by email if
+  // present else by name. Prevents double-counting (e.g. two Artus rows).
+  var emailIdx = header.indexOf('Email Address');
+  var keyIdx = emailIdx >= 0 ? emailIdx : idx.name;
+  var latest = {};
+  values.slice(1).forEach(function (row, i) {
     if (!row.join('')) return;
+    var k = (keyIdx >= 0 ? String(row[keyIdx] || '').trim().toLowerCase() : '') || ('__row' + i);
+    latest[k] = row;
+  });
+
+  Object.keys(latest).forEach(function (lk) {
+    var row = latest[lk];
     var get = function (k) { return idx[k] >= 0 ? row[idx[k]] : ''; };
     var team = String(get('team') || '?').trim() || '?';
     var t = teams[team] || (teams[team] = { n: 0, simple: 0, valid: 0, bapt: 0, unparseable: 0 });

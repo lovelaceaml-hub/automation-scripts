@@ -83,7 +83,14 @@ function ingestRecentReports() {
 
   todo.forEach(function (item) {
     var result = ingestOneCsv(ss, item.file, item.date, nameMap);
-    appendLog(ss, item.file.getName(), item.date, result);
+    // Only mark a file processed (log it) when the grid was actually found.
+    // A transient error — month tab not created yet, grid not located — is
+    // left UNlogged so it retries next run instead of being silently lost.
+    if (result.note === '') {
+      appendLog(ss, item.file.getName(), item.date, result);
+    } else {
+      Logger.log('attendance: deferring ' + item.file.getName() + ' — ' + result.note + ' (will retry)');
+    }
   });
 }
 
