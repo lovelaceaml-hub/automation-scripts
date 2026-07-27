@@ -41,6 +41,27 @@ retrying tomorrow if a day is ever missed — the 14-day lookback catches up).
   ingested twice, and re-running never double-marks (✓ is only written into
   empty cells).
 
+## Fixing the blank "% Attend" column
+
+The `/ N meetings` sub-header on each month tab has read `/ 0 meetings` from March
+onward, so **`% Attend` has been blank on every tab since April 2026**. The attendance
+marks themselves were always fine — only the number the percentage divides by was wrong.
+
+`attendance_repair.gs` fixes it. Add it as a **second file** in the same Apps Script
+project (don't paste over `Code.gs` — the ingest lives there):
+
+1. Open the workbook → **Extensions → Apps Script**
+2. Click **+** next to *Files* → **Script**, name it `attendance_repair`
+3. Paste in the contents of `attendance_repair.gs`, then **Save**
+4. Pick **`auditAttendance`** in the function dropdown → **Run**
+   → it changes nothing and prints what it found, month by month
+5. If that looks right, pick **`repairAttendance`** → **Run**
+
+It only ever writes the `/ N meetings` cell — never a name, a checkmark or a formula.
+The real meeting count comes from the sheet's own data (the day columns that actually
+contain a checkmark), so it cannot drift from reality. Running it twice is harmless:
+the second run reports "already correct" and writes nothing.
+
 ## Ongoing
 
 Nothing. Check **Needs Review** occasionally (new members and guests will
