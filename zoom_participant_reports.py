@@ -18,6 +18,7 @@ variables of the same names take precedence if set. To (re)store a value:
 
 import argparse
 import csv
+import errno
 import os
 import re
 import sys
@@ -54,8 +55,68 @@ ACCOUNT_ID    = get_secret("ZOOM_ACCOUNT_ID")
 CLIENT_ID     = get_secret("ZOOM_CLIENT_ID")
 CLIENT_SECRET = get_secret("ZOOM_CLIENT_SECRET")
 
-OUTPUT_DIR = Path("/Users/anthony/Library/CloudStorage/GoogleDrive-alovelace144@gmail.com/My Drive/IWBA - Las Vegas Work Mission/MPG Zoom Reports")
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+STORAGE_CONFIG = Path(os.environ.get(
+    "ANTHONY_STORAGE_CONFIG",
+    "/Users/anthony/Projects/docs/STORAGE-PATHS.json",
+))
+
+
+def storage_path(name: str, fallback: Path) -> Path:
+    try:
+        import json
+        with STORAGE_CONFIG.open(encoding="utf-8") as handle:
+            value = json.load(handle).get(name)
+        return Path(value) if value else fallback
+    except (OSError, ValueError, TypeError):
+        return fallback
+
+
+DRIVE_MY_DRIVE = storage_path(
+    "googleDriveMyDrive",
+    Path("/Users/anthony/Google Drive/My Drive"),
+)
+OUTPUT_DIR = DRIVE_MY_DRIVE / "IWBA - Las Vegas Work Mission" / "MPG Zoom Reports"
+
+
+class DriveUnavailable(Exception):
+    """The output folder lives in Google Drive and Drive would not answer."""
+
+
+# Errors that mean "Google Drive did not answer", not "this is broken". Seen for
+# real on 2026-08-04 and 2026-08-05, when this job ran at 09:00 while Drive was
+# asleep: EDEADLK (11) "Resource deadlock avoided". EPERM and the timeouts are
+# the same family. The folder reads in a tenth of a second once Drive is awake.
+_TRANSIENT_ERRNOS = {errno.EDEADLK, errno.EPERM, errno.ETIMEDOUT, errno.EAGAIN}
+
+
+def _drive_retry(func, *args, attempts=5, delay=2.0, **kwargs):
+    """Run one Drive-backed filesystem call, retrying transient stalls."""
+    last = None
+    for attempt in range(1, attempts + 1):
+        try:
+            return func(*args, **kwargs)
+        except OSError as exc:
+            if exc.errno not in _TRANSIENT_ERRNOS:
+                raise
+            last = exc
+            if attempt < attempts:
+                print(f"Google Drive did not answer ({exc.strerror}) — "
+                      f"attempt {attempt} of {attempts}, retrying in {delay:.0f}s.",
+                      file=sys.stderr)
+                time.sleep(delay)
+                delay *= 1.5
+    raise DriveUnavailable(f"Google Drive did not answer after {attempts} attempts: {last}")
+
+
+def ensure_output_dir():
+    """
+    Create the Drive output folder, tolerating a sleeping Drive.
+
+    This used to be a bare mkdir at import time, so a Drive stall killed the
+    script before main() was ever reached — no heartbeat, no log line, just a
+    traceback, and launchd recording a failure the Watchman then reported.
+    """
+    _drive_retry(OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
 
 BASE_URL = "https://api.zoom.us/v2"
 TOPIC_FILTER = "7:00 AM Prayer Gathering"  # only process meetings containing this string
@@ -65,7 +126,7 @@ MIN_PARTICIPANTS = 11                       # skip meetings with fewer participa
 # Auth
 # ---------------------------------------------------------------------------
 
-def get_access_token(max_retries: int = 4, backoff_seconds: float = 5.0) -> str:
+def get_access_token(max_retries: int = 12, backoff_seconds: float = 10.0) -> str:
     """Exchange client credentials for a Server-to-Server OAuth access token.
 
     Retries on transient network errors (e.g. DNS not yet up right after
@@ -289,6 +350,8 @@ def main():
     parser.add_argument("--pull-missing", action="store_true", help="Specifically pull missing days in the range.")
     args = parser.parse_args()
 
+    ensure_output_dir()
+
     # Validate credentials
     missing = [name for name, val in (("ZOOM_ACCOUNT_ID", ACCOUNT_ID),
                                       ("ZOOM_CLIENT_ID", CLIENT_ID),
@@ -461,6 +524,15 @@ if __name__ == "__main__":
         write_heartbeat("zoom-reports", True, result or "completed")
     except SystemExit:
         raise
+    except DriveUnavailable as e:
+        # Not a failure of this job: the output folder is in Google Drive and
+        # Drive was not answering. Record it honestly in the ledger, but exit 0
+        # so launchd does not report a broken job for a transient cloud stall.
+        # Tomorrow's 09:00 run picks up the same meetings — nothing is lost,
+        # because the script skips meetings whose CSV already exists.
+        write_heartbeat("zoom-reports", False, f"skipped: {e}")
+        print(f"Skipped: {e}", file=sys.stderr)
+        sys.exit(0)
     except Exception as e:
         write_heartbeat("zoom-reports", False, e)
         raise

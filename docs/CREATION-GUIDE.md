@@ -25,7 +25,7 @@ graph TD
 - **Python Script Location**: `/Users/anthony/Automation/zoom_participant_reports.py` (Tracked in Git repository `lovelaceaml-hub/automation-scripts`)
 - **Symlink Location**: `/Users/anthony/Documents/zoom_participant_reports.py` (Points to the Automation folder to keep paths backward-compatible)
 - **LaunchAgent Plist**: `/Users/anthony/Library/LaunchAgents/com.anthony.zoom-reports.plist`
-- **Output Directory**: `/Users/anthony/Library/CloudStorage/GoogleDrive-alovelace144@gmail.com/My Drive/IWBA - Las Vegas Work Mission/MPG Zoom Reports`
+- **Output Directory**: `/Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/IWBA - Las Vegas Work Mission/MPG Zoom Reports`
 - **Run Log Location**: `/Users/anthony/Library/Logs/zoom_reports.log`
 - **Heartbeat Log Location**: `/Users/anthony/Automation/heartbeats.jsonl`
 
