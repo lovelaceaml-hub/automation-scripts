@@ -22,7 +22,12 @@
  */
 
 var CONFIG = {
-  REPORTS_FOLDER_ID: '14lOH4cbvN9z2tfALxcLsvJlk7Iy1ZSRi', // "MPG Zoom Reports"
+  // "MPG Zoom Reports". The folder was recreated in early Aug 2026 and got a
+  // new ID (the old one, 14lOH4cbvN9z2tfALxcLsvJlk7Iy1ZSRi, stopped receiving
+  // files after Jul 31). If the ID ever stops matching again, the script
+  // falls back to the newest folder with this name; see reportsFolder().
+  REPORTS_FOLDER_ID: '1V1vkdJWFI_keONQWGUxsvt-L0nZH2xyq',
+  REPORTS_FOLDER_NAME: 'MPG Zoom Reports',
   FILE_PATTERN: /^7-00 AM Prayer Gathering - (\d{4})-(\d{2})-(\d{2})\.csv$/,
   MIN_MINUTES: 5,          // total minutes in the meeting to count as attended
   LOOKBACK_DAYS: 14,       // how far back to look for unprocessed CSVs
@@ -61,13 +66,14 @@ function setup() {
 }
 
 /** Main entry point — also safe to run by hand any time. */
-function ingestRecentReports() {
+function ingestRecentReports(lookbackDays) {
+  var days = (typeof lookbackDays === 'number') ? lookbackDays : CONFIG.LOOKBACK_DAYS;
   var ss = SpreadsheetApp.getActive();
   var nameMap = loadNameMap(ss);
   var processed = loadProcessedSet(ss);
-  var cutoff = new Date(Date.now() - CONFIG.LOOKBACK_DAYS * 86400000);
+  var cutoff = new Date(Date.now() - days * 86400000);
 
-  var folder = DriveApp.getFolderById(CONFIG.REPORTS_FOLDER_ID);
+  var folder = reportsFolder();
   var files = folder.getFiles();
   var todo = [];
   while (files.hasNext()) {
@@ -92,6 +98,37 @@ function ingestRecentReports() {
       Logger.log('attendance: deferring ' + item.file.getName() + ' — ' + result.note + ' (will retry)');
     }
   });
+}
+
+/** One-off catch-up: ingest everything from the last 75 days. Safe to rerun. */
+function catchUpMissedReports() {
+  ingestRecentReports(75);
+}
+
+/** The reports folder: by ID when it holds report CSVs, else the newest folder
+    named REPORTS_FOLDER_NAME that does. Logs loudly when it had to fall back. */
+function reportsFolder() {
+  function hasReports(folder) {
+    var files = folder.getFiles();
+    while (files.hasNext()) {
+      if (CONFIG.FILE_PATTERN.test(files.next().getName())) return true;
+    }
+    return false;
+  }
+  try {
+    var byId = DriveApp.getFolderById(CONFIG.REPORTS_FOLDER_ID);
+    if (!byId.isTrashed() && hasReports(byId)) return byId;
+  } catch (e) { /* missing or no access: fall through to the name lookup */ }
+  var best = null;
+  var it = DriveApp.getFoldersByName(CONFIG.REPORTS_FOLDER_NAME);
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.isTrashed() || !hasReports(f)) continue;
+    if (!best || f.getLastUpdated() > best.getLastUpdated()) best = f;
+  }
+  if (!best) throw new Error('attendance: no "' + CONFIG.REPORTS_FOLDER_NAME + '" folder with report CSVs found');
+  Logger.log('attendance: REPORTS_FOLDER_ID is stale, using folder ' + best.getId() + ' found by name');
+  return best;
 }
 
 /** Parse one CSV and mark attendance. Returns counts for the log. */
