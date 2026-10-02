@@ -4,3 +4,7 @@ heartbeats.jsonl
 _archive/.timesheet_state
 node_modules/
 file-organizer/
+__pycache__/
+alerts/
+fleet-status.json
+fleet-ping-state.json

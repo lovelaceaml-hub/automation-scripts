@@ -75,7 +75,7 @@ DRIVE_MY_DRIVE = storage_path(
     "googleDriveMyDrive",
     Path("/Users/anthony/Google Drive/My Drive"),
 )
-OUTPUT_DIR = DRIVE_MY_DRIVE / "IWBA - Las Vegas Work Mission" / "MPG Zoom Reports"
+OUTPUT_DIR = DRIVE_MY_DRIVE / "Automation" / "Zoom Reports" / "MPG Zoom Reports"
 
 
 class DriveUnavailable(Exception):
