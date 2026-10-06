@@ -10,6 +10,14 @@ It's a Google Apps Script bound to the attendance spreadsheet, so it runs in
 Google's cloud on a daily trigger — it works even when the Mac is asleep
 (unlike the launchd jobs).
 
+> **2026-10: the CSV source is moving to the cloud.** The Mac job that drops
+> the CSVs is replaced by the standalone Apps Script project in
+> [`zoom-pull/`](zoom-pull/README.md), which writes byte-identical files into
+> the same folder (now `My Drive/Automation/Zoom Reports/MPG Zoom Reports`,
+> folder id `1V1vkdJWFI_keONQWGUxsvt-L0nZH2xyq`). Nothing in this ingest script
+> changes. Optional: move its daily trigger from 10 to 11 AM so it never races
+> the 9 to 10 AM pull.
+
 ## One-time setup (~2 minutes)
 
 1. Open the [attendance spreadsheet](https://docs.google.com/spreadsheets/d/13vqeM9MmKAAG3uXyQFBYMvNFrr3bMbZuP2s5flNwHVk/edit).
