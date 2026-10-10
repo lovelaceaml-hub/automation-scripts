@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /bin/bash "/Users/anthony/tools/song-ingest/run-ingest.sh" "$@"

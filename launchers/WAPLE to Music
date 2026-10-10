@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /bin/bash "/Users/anthony/Projects/waple-to-apple-music/run.sh" "$@"

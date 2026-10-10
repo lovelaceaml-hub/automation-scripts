@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /bin/bash "/Users/anthony/.claude/scripts/fleet-health.sh" --manifest "/Users/anthony/.claude/scripts/fleet-manifest.json" "$@"
