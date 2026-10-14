@@ -25,3 +25,30 @@ folder could not read. It will be added from the Mac:
 
 Rollback: remove the symlink and put the original file back (it is kept as
 `wmc_pull.py.pre-repo` during step 3).
+
+## Weekly Sabbath School download (added October 14, 2026)
+
+`sabbath_weekly.py` runs from LaunchAgent `com.anthony.wmc-sabbath-weekly`
+(copy of the plist in this folder) every day at 10:00 AM. It does real work on
+Mondays; other days it only runs if Monday's run did not succeed (for example
+the Mac was asleep).
+
+- Reads the sign-in the WMC Academy V2 app saved on this Mac and uses it only
+  to call `napi.watv.org`. It never prints, logs or stores it (Anthony's
+  approval, October 14, 2026).
+- Downloads the current week's lessons. The server only serves the current
+  week, so a missed week cannot be recovered later.
+- Saves to Drive `Church/WMC Academy/Lesson Library/Sabbath School/NNN - Title`
+  plus `Txt/Sabbath School`, by running `wmc_pull.py` on a staging copy.
+- Heartbeat job `wmc-sabbath-weekly`. A Heads Up dialog appears when the app
+  is signed out, the sign-in expires within 8 days (it lasts 30 days from the
+  last app sign-in), or Drive is unreachable.
+- Run it by hand: `/usr/bin/python3 -I ~/Automation/wmc-academy/sabbath_weekly.py --now`
+- Log: `~/Library/Logs/wmc-sabbath-weekly.log`
+
+The LaunchAgent calls `/usr/bin/python3` directly instead of a named launcher:
+a launcher script was refused by macOS when reading the app's container,
+while `/usr/bin/python3` already has that access (same as `com.wmcacademy.filepull`).
+
+Since October 14, 2026 `com.wmcacademy.filepull` also sets `WMC_WORKSPACE`
+to `Church/WMC Academy/Lesson Library` in its LaunchAgent.
