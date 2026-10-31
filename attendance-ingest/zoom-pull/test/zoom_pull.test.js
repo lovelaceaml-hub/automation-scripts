@@ -70,7 +70,7 @@ function makeEnv({ zoom, props = {}, folderFiles = [] }) {
       sleep: (ms) => calls.sleeps.push(ms),
     },
     UrlFetchApp: { fetch: (url, opts) => { calls.fetch.push({ url, opts }); return zoom(url, opts, response); } },
-    DriveApp: { getFolderById: (id) => { calls.folderId = id; return folder; } },
+    DriveApp: { getFolderById: (id) => { calls.folderId = id; (calls.folderIds = calls.folderIds || []).push(id); return folder; } },
     MimeType: { CSV: 'text/csv' },
     ScriptApp: {
       getProjectTriggers: () => triggers.slice(),
@@ -147,19 +147,21 @@ test('pulls matching meetings, skips existing, low and unrelated ones', () => {
   };
   const env = makeEnv({
     zoom: fakeZoom({ meetings, participantsByUuid: {
-      A1: participants(12, EXTRA), A2: participants(11), [encodeURIComponent(encodeURIComponent('ab/cd=='))]: participants(15), LOW: participants(10),
+      A1: participants(12, EXTRA), A2: participants(11), [encodeURIComponent(encodeURIComponent('ab/cd=='))]: participants(15),
+      LOW: [{ name: 'Host' }, { name: 'host' }, { name: 'Guest' }], // 3 rows, 2 people
+      X: participants(1),
     } }),
     props: PROPS,
     folderFiles: ['DONE_7-00 AM Prayer Gathering - 2026-09-02.csv'],
   });
   const r = env.g.pullZoomReports({ from: '2026-08-30', to: '2026-09-05' });
-  assert.deepEqual([r.matched, r.saved, r.existing, r.low, r.errors], [4, 2, 1, 1, 0]);
+  assert.deepEqual([r.matched, r.saved, r.existing, r.low, r.errors], [5, 2, 1, 2, 0]);
   assert.deepEqual(env.calls.created.map((c) => c.name), [
     '7-00 AM Prayer Gathering - 2026-09-01.csv',
     '7-00 AM Prayer Gathering - 2026-09-03.csv',
   ]);
   assert.equal(env.calls.created[0].mime, 'text/csv');
-  assert.equal(env.calls.folderId, 'folder-main');
+  assert.deepEqual(env.calls.folderIds, ['folder-main', '1o2xHPZDbBreFMLA8iC51qHVFamAqbf1C']);
   const zoomCalls = env.calls.fetch.map((c) => c.url).join('\n');
   assert.ok(!zoomCalls.includes('csecret'), 'the secret never appears in a URL');
   assert.ok(!env.calls.logs.join('\n').includes('csecret'), 'the secret is never logged');
@@ -178,10 +180,54 @@ test('dry run writes nothing and returns the CSV text', () => {
 });
 
 test('folderId option sends the parity backfill to the test folder', () => {
-  const env = makeEnv({ zoom: fakeZoom({ meetings: {}, participantsByUuid: {} }), props: PROPS });
+  const env = makeEnv({ zoom: fakeZoom({ meetings: { u1: [{ uuid: 'A1', topic: '7:00 AM Prayer Gathering', start_time: '2026-09-01T14:00:00Z' }] },
+    participantsByUuid: { A1: participants(3) } }), props: PROPS });
   const r = env.g.backfillParity();
   assert.equal(env.calls.folderId, 'folder-test');
   assert.deepEqual([r.from, r.to], ['2026-08-15', '2026-09-10']);
+});
+
+test('sorts the old gathering, the new WM gathering and other meetings into their own folders', () => {
+  const meetings = { u1: [
+    { uuid: 'OLD', id: 82586736166, topic: '7:00 AM Prayer Gathering', start_time: '2026-10-09T14:02:48Z' },
+    { uuid: 'NEW', id: 88212834705, topic: '7:00 AM WM Prayer Gathering', start_time: '2026-10-29T13:57:49Z' },
+    { uuid: 'S5', id: 87583443562, topic: 'Step 5 - Elohim Academy Education ', start_time: '2026-10-30T02:46:50Z' },
+  ] };
+  const env = makeEnv({ zoom: fakeZoom({ meetings, participantsByUuid: { OLD: participants(13), NEW: participants(13), S5: participants(4) } }),
+    props: { ZOOM_ACCOUNT_ID: 'acct', ZOOM_CLIENT_ID: 'cid', ZOOM_CLIENT_SECRET: 'csecret' } });
+  const folders = [];
+  const getFolder = env.g.DriveApp.getFolderById;
+  env.g.DriveApp.getFolderById = (id) => { folders.push(id); return getFolder(id); };
+  const r = env.g.pullZoomReports({ from: '2026-10-01', to: '2026-10-30' });
+  assert.deepEqual(JSON.parse(JSON.stringify(r.files.map((f) => [f.kind, f.name]))), [
+    ['prayer', '7-00 AM Prayer Gathering - 2026-10-09.csv'],
+    ['newwm', '7-00 AM WM Prayer Gathering - 2026-10-29.csv'],
+    ['other', 'Step 5 - Elohim Academy Education - 2026-10-29 1946.csv'],
+  ]);
+  assert.deepEqual(folders, ['1V1vkdJWFI_keONQWGUxsvt-L0nZH2xyq', '1h_mEMGqgUWbOM4khXrjMJNBoxFbhFVst', '1o2xHPZDbBreFMLA8iC51qHVFamAqbf1C']);
+});
+
+test('file names match the Mac Python script for all three kinds', (t) => {
+  const python = process.env.PYTHON || 'python3';
+  const cases = [
+    { id: 82586736166, topic: '7:00 AM Prayer Gathering', start_time: '2026-10-09T14:02:48Z' },
+    { id: 88212834705, topic: '7:00 AM WM Prayer Gathering', start_time: '2026-10-29T13:57:49Z' },
+    { id: 1, topic: 'Step 5 - Elohim Academy Education ', start_time: '2026-10-30T02:46:50Z' },
+    { id: 2, topic: 'Bible Study: Group A', start_time: '2026-11-03T03:30:00Z' },
+  ];
+  const script = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(REPO)})
+import zoom_participant_reports as z
+print(json.dumps([z.report_filename(m) for m in json.loads(sys.argv[1])]))
+`;
+  const run = spawnSync(python, ['-c', script, JSON.stringify(cases)], {
+    env: { ...process.env, ZOOM_ACCOUNT_ID: 'x', ZOOM_CLIENT_ID: 'x', ZOOM_CLIENT_SECRET: 'x', ANTHONY_STORAGE_CONFIG: '/nonexistent.json' },
+    encoding: 'utf8',
+  });
+  if (run.status !== 0) { t.skip('python parity unavailable'); return; }
+  const env = makeEnv({ zoom: () => { throw new Error('no network'); }, props: PROPS });
+  assert.deepEqual(cases.map((m) => env.g.zpReportName_(m)), JSON.parse(run.stdout));
 });
 
 test('date chunks are inclusive and at most 30 days, like the Python', () => {

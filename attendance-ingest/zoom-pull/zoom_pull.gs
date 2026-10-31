@@ -3,17 +3,26 @@
  * =============
  * Standalone Apps Script project (owned by Anthony only, NOT bound to the
  * attendance sheet). Every morning it pulls the Zoom participant report for
- * each "7:00 AM Prayer Gathering" meeting and saves it as a CSV into the
- * "MPG Zoom Reports" Drive folder, where the bound attendance_ingest.gs picks
- * it up. It replaces the Mac job ~/Automation/zoom_participant_reports.py
+ * every meeting with at least 3 different people and saves it as a CSV in one
+ * of three Drive folders:
+ *
+ *   original prayer gathering (meeting 82586736166, or "Prayer Gathering" in
+ *     the topic)  -> "MPG Zoom Reports", read by the bound attendance_ingest.gs
+ *   new Work Mission prayer gathering (meeting 88212834705)
+ *                 -> "New WM Prayer Gathering Reports"
+ *   anything else -> "Other Meetings"
+ *
+ * It replaces the Mac job ~/Automation/zoom_participant_reports.py
  * (launchd com.anthony.zoom-reports) and writes byte-identical CSVs:
  *
- *   file name  "<topic, / : * ? " < > | \ replaced by -> - <UTC date of start>.csv"
+ *   file name  prayer gatherings: "7-00 AM [WM ]Prayer Gathering - <UTC date of start>.csv"
+ *              others: "<topic, / : * ? " < > | \ replaced by -> - <Pacific yyyy-MM-dd HHmm>.csv"
  *   columns    Name, Join Time, Leave Time, Duration (minutes)
  *   times      Pacific, MM/dd/yyyy h:mm:ss AM
  *   duration   whole minutes, rounded half to even like Python's round()
- *   skips      a meeting whose file, DONE_ file, or any "*<Pacific date>.csv"
- *              already exists, and meetings with fewer than 11 participant rows
+ *   skips      a meeting whose file or DONE_ file already exists (for the two
+ *              prayer gatherings, any "*<Pacific date>.csv" in its folder), and
+ *              meetings with fewer than 3 different people
  *
  * Why standalone: Script Properties of a container-bound script are readable
  * by every editor of the spreadsheet. The Zoom Server-to-Server secret grants
@@ -21,12 +30,14 @@
  *
  * Script Properties (Project Settings > Script Properties), never in code:
  *   ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET   required
- *   REPORTS_FOLDER_ID   "MPG Zoom Reports" (1V1vkdJWFI_keONQWGUxsvt-L0nZH2xyq)
+ *   REPORTS_FOLDER_ID, NEW_WM_FOLDER_ID, OTHER_FOLDER_ID   optional, override
+ *                       the folder ids in ZP.FOLDERS
  *   TEST_FOLDER_ID      optional, an empty folder for the parity backfill
  *   OPS_BEAT_URL, OPS_TOKEN_CLOUD   optional cloud monitor; skipped when unset
  *
  * Entry points:
- *   checkSetup()      confirms the folder and the Zoom login, writes nothing
+ *   setup()           checkSetup() then setupTrigger(): the one function to run once
+ *   checkSetup()      confirms the folders and the Zoom login, writes nothing
  *   dailyPull()       what the trigger runs (14-day lookback)
  *   backfillParity()  edit the dates inside, then run: writes into TEST_FOLDER_ID
  *   dryRunRecent()    logs what dailyPull would write, writes nothing
@@ -34,8 +45,18 @@
  */
 
 var ZP = {
-  TOPIC: '7:00 AM Prayer Gathering',
-  MIN_PARTICIPANTS: 11,
+  NEW_WM_MEETING_IDS: [88212834705],
+  NEW_WM_FILE_TOPIC: '7:00 AM WM Prayer Gathering',
+  PRAYER_MEETING_IDS: [82586736166],
+  PRAYER_TOPIC_KEY: 'Prayer Gathering',
+  PRAYER_FILE_TOPIC: '7:00 AM Prayer Gathering', // the name the attendance sheet reads
+  MIN_PEOPLE: 3,
+  // Folders in lovelace.aml@gmail.com's My Drive/Automation/Zoom Reports
+  FOLDERS: {
+    prayer: { prop: 'REPORTS_FOLDER_ID', id: '1V1vkdJWFI_keONQWGUxsvt-L0nZH2xyq' }, // MPG Zoom Reports
+    newwm: { prop: 'NEW_WM_FOLDER_ID', id: '1h_mEMGqgUWbOM4khXrjMJNBoxFbhFVst' },   // New WM Prayer Gathering Reports
+    other: { prop: 'OTHER_FOLDER_ID', id: '1o2xHPZDbBreFMLA8iC51qHVFamAqbf1C' }     // Other Meetings
+  },
   LOOKBACK_DAYS: 14,
   TZ: 'America/Los_Angeles',
   API: 'https://api.zoom.us/v2',
@@ -125,6 +146,12 @@ function zpUtcDate_(iso) {
   return Utilities.formatDate(new Date(iso), 'UTC', 'yyyy-MM-dd');
 }
 
+/** Same as the Python clean_topic(): / : * ? " < > | \ become -, 80 chars. */
+function zpCleanTopic_(topic) {
+  var safe = String(topic || 'Untitled Meeting').replace(/[\/:*?"<>|\\]/g, '-').trim();
+  return safe.replace(/\s+/g, ' ').substring(0, 80);
+}
+
 /** Same as the Python safe_filename(): UTC date, sanitized topic, 80 chars. */
 function zpFileName_(topic, startTime) {
   var date = 'unknown-date';
@@ -132,9 +159,37 @@ function zpFileName_(topic, startTime) {
     var d = new Date(startTime);
     if (!isNaN(d.getTime())) date = zpUtcDate_(startTime);
   }
-  var safe = String(topic || 'Untitled Meeting').replace(/[\/:*?"<>|\\]/g, '-').trim();
-  safe = safe.replace(/\s+/g, ' ').substring(0, 80);
-  return safe + ' - ' + date + '.csv';
+  return zpCleanTopic_(topic) + ' - ' + date + '.csv';
+}
+
+/** 'newwm', 'prayer' or 'other', like the Python is_new_wm()/is_prayer_gathering(). */
+function zpKind_(meeting) {
+  var id = Number(meeting.id);
+  if (ZP.NEW_WM_MEETING_IDS.indexOf(id) !== -1) return 'newwm';
+  if (ZP.PRAYER_MEETING_IDS.indexOf(id) !== -1 ||
+      String(meeting.topic || '').indexOf(ZP.PRAYER_TOPIC_KEY) !== -1) return 'prayer';
+  return 'other';
+}
+
+/** Same as the Python report_filename(). */
+function zpReportName_(meeting) {
+  var kind = zpKind_(meeting);
+  if (kind === 'newwm') return zpFileName_(ZP.NEW_WM_FILE_TOPIC, meeting.start_time);
+  if (kind === 'prayer') return zpFileName_(ZP.PRAYER_FILE_TOPIC, meeting.start_time);
+  var stamp = 'unknown-date';
+  var d = meeting.start_time ? new Date(meeting.start_time) : null;
+  if (d && !isNaN(d.getTime())) stamp = Utilities.formatDate(d, ZP.TZ, 'yyyy-MM-dd HHmm');
+  return zpCleanTopic_(meeting.topic) + ' - ' + stamp + '.csv';
+}
+
+/** Different people, not rows, like the Python count_people(). */
+function zpCountPeople_(participants) {
+  var keys = {};
+  participants.forEach(function (p) {
+    var key = String(p.name || p.user_email || p.id || '').trim().toLowerCase();
+    if (key) keys[key] = true;
+  });
+  return Object.keys(keys).length;
 }
 
 function zpTime_(iso) {
@@ -201,8 +256,8 @@ function zpChunks_(from, to) {
 
 /**
  * Pull reports. opts: {from, to (yyyy-MM-dd, default: last 14 days through
- * today, Pacific), folderId (default REPORTS_FOLDER_ID), dryRun (write
- * nothing; returns the files it would write)}.
+ * today, Pacific), folderId (sends every kind into this one folder, for the
+ * parity backfill), dryRun (write nothing; returns the files it would write)}.
  */
 function pullZoomReports(opts) {
   opts = opts || {};
@@ -210,14 +265,19 @@ function pullZoomReports(opts) {
   var today = Utilities.formatDate(started, ZP.TZ, 'yyyy-MM-dd');
   var from = opts.from || zpAddDays_(today, -ZP.LOOKBACK_DAYS);
   var to = opts.to || today;
-  var folderId = opts.folderId || zpProps_().getProperty('REPORTS_FOLDER_ID');
-  if (!folderId) throw new Error('Set the REPORTS_FOLDER_ID Script Property (or pass folderId).');
-  var folder = DriveApp.getFolderById(folderId);
-  zpLog_('range ' + from + ' to ' + to + ' into "' + folder.getName() + '"' + (opts.dryRun ? ' (dry run)' : ''));
+  zpLog_('range ' + from + ' to ' + to + (opts.dryRun ? ' (dry run)' : ''));
 
-  var existing = {};
-  var files = folder.searchFiles('trashed = false');
-  while (files.hasNext()) existing[files.next().getName()] = true;
+  // One folder and one list of existing file names per kind, loaded on first use.
+  var targets = {};
+  function target(kind) {
+    if (targets[kind]) return targets[kind];
+    var folder = DriveApp.getFolderById(opts.folderId || zpFolderId_(kind));
+    var existing = {};
+    var files = folder.searchFiles('trashed = false');
+    while (files.hasNext()) existing[files.next().getName()] = true;
+    targets[kind] = { folder: folder, existing: existing };
+    return targets[kind];
+  }
 
   var users = zoomGetAll_('/users', { status: 'active', page_size: ZP.PAGE_SIZE }, 'users');
   var seen = {};
@@ -234,7 +294,7 @@ function pullZoomReports(opts) {
         return;
       }
       list.forEach(function (m) {
-        if (m.uuid && !seen[m.uuid] && String(m.topic || '').indexOf(ZP.TOPIC) !== -1) {
+        if (m.uuid && !seen[m.uuid]) {
           seen[m.uuid] = true;
           meetings.push(m);
         }
@@ -248,10 +308,13 @@ function pullZoomReports(opts) {
 
   var result = { from: from, to: to, matched: meetings.length, saved: 0, existing: 0, low: 0, errors: 0, files: [] };
   meetings.forEach(function (m) {
-    var name = zpFileName_(m.topic, m.start_time);
+    var kind = zpKind_(m);
+    var t = target(kind);
+    var existing = t.existing;
+    var name = zpReportName_(m);
     var pacific = zpPacificDate_(m.start_time);
-    var already = existing[name] || existing['DONE_' + name] ||
-      Object.keys(existing).some(function (n) { return n.slice(-(pacific.length + 4)) === pacific + '.csv'; });
+    var already = existing[name] || existing['DONE_' + name] || (kind !== 'other' &&
+      Object.keys(existing).some(function (n) { return n.slice(-(pacific.length + 4)) === pacific + '.csv'; }));
     if (already) { result.existing++; return; }
     var uuid = String(m.uuid);
     if (uuid.indexOf('/') !== -1 || uuid.indexOf('//') === 0) {
@@ -265,14 +328,14 @@ function pullZoomReports(opts) {
       zpLog_('could not fetch participants for ' + pacific + ': ' + e.message);
       return;
     }
-    if (participants.length < ZP.MIN_PARTICIPANTS) { result.low++; return; }
+    if (zpCountPeople_(participants) < ZP.MIN_PEOPLE) { result.low++; return; }
     var csv = zpCsv_(participants);
     if (opts.dryRun) {
-      result.files.push({ name: name, rows: participants.length, csv: csv });
+      result.files.push({ name: name, kind: kind, rows: participants.length, csv: csv });
     } else {
-      folder.createFile(name, csv, MimeType.CSV);
+      t.folder.createFile(name, csv, MimeType.CSV);
       existing[name] = true;
-      result.files.push({ name: name, rows: participants.length });
+      result.files.push({ name: name, kind: kind, rows: participants.length });
     }
     result.saved++;
     zpLog_((opts.dryRun ? 'would write ' : 'wrote ') + name + ' (' + participants.length + ' rows)');
@@ -319,13 +382,25 @@ function backfillParity() {
   return pullZoomReports({ from: '2026-08-15', to: '2026-09-10', folderId: testFolder });
 }
 
-/** Confirms the folder and Zoom login. Writes nothing. */
+function zpFolderId_(kind) {
+  var f = ZP.FOLDERS[kind];
+  return zpProps_().getProperty(f.prop) || f.id;
+}
+
+/** Confirms the folders and Zoom login. Writes nothing. */
 function checkSetup() {
-  var folderId = zpProps_().getProperty('REPORTS_FOLDER_ID');
-  var name = DriveApp.getFolderById(folderId).getName();
+  var names = Object.keys(ZP.FOLDERS).map(function (kind) {
+    return DriveApp.getFolderById(zpFolderId_(kind)).getName();
+  });
   zoomToken_();
-  zpLog_('folder "' + name + '" is reachable and Zoom accepted the credentials');
-  return name;
+  zpLog_('folders "' + names.join('", "') + '" are reachable and Zoom accepted the credentials');
+  return names;
+}
+
+/** Run once after adding the three Zoom Script Properties. */
+function setup() {
+  checkSetup();
+  setupTrigger();
 }
 
 /** Installs exactly one daily trigger (fires sometime between 9 and 10 AM Pacific). */
