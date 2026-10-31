@@ -79,6 +79,9 @@ OUTPUT_DIR = DRIVE_MY_DRIVE / "Automation" / "Zoom Reports" / "MPG Zoom Reports"
 # Every other meeting with enough people goes here, so its files never mix into
 # the folder the attendance sheet reads.
 OTHER_OUTPUT_DIR = DRIVE_MY_DRIVE / "Automation" / "Zoom Reports" / "Other Meetings"
+# The new Work Mission's prayer gathering is a separate group with its own folder
+# (Anthony, 2026-10-30); its files must never reach the old attendance sheet.
+NEW_WM_OUTPUT_DIR = DRIVE_MY_DRIVE / "Automation" / "Zoom Reports" / "New WM Prayer Gathering Reports"
 
 
 class DriveUnavailable(Exception):
@@ -121,12 +124,16 @@ def ensure_output_dir():
     """
     _drive_retry(OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
     _drive_retry(OTHER_OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
+    _drive_retry(NEW_WM_OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
 
 BASE_URL = "https://api.zoom.us/v2"
-# The prayer gathering is recognised by its meeting ID or by "Prayer Gathering"
-# in the topic. Meeting 88212834705 ("7:00 AM WM Prayer Gathering") started
-# 2026-11-02; earlier gatherings used the topic "7:00 AM Prayer Gathering".
-PRAYER_MEETING_IDS = {88212834705}
+# New Work Mission: meeting 88212834705 ("7:00 AM WM Prayer Gathering"), first
+# held 2026-10-12. Matched by ID only.
+NEW_WM_MEETING_IDS = {88212834705}
+NEW_WM_FILE_TOPIC = "7:00 AM WM Prayer Gathering"
+# Original prayer gathering (feeds the attendance sheet): meeting 82586736166,
+# or any other meeting with "Prayer Gathering" in the topic.
+PRAYER_MEETING_IDS = {82586736166}
 PRAYER_TOPIC_KEY = "Prayer Gathering"
 # The attendance sheet only reads files named "7-00 AM Prayer Gathering - <date>.csv",
 # so prayer gathering files keep that name whatever the meeting topic says.
@@ -244,12 +251,20 @@ def clean_topic(topic: str) -> str:
     return re.sub(r"\s+", " ", safe_topic)[:80]  # cap length
 
 
+def is_new_wm(meeting: dict) -> bool:
+    return meeting.get("id") in NEW_WM_MEETING_IDS
+
+
 def is_prayer_gathering(meeting: dict) -> bool:
+    if is_new_wm(meeting):
+        return False
     return (meeting.get("id") in PRAYER_MEETING_IDS
             or PRAYER_TOPIC_KEY in meeting.get("topic", ""))
 
 
 def output_dir_for(meeting: dict) -> Path:
+    if is_new_wm(meeting):
+        return NEW_WM_OUTPUT_DIR
     return OUTPUT_DIR if is_prayer_gathering(meeting) else OTHER_OUTPUT_DIR
 
 
@@ -258,6 +273,8 @@ def report_filename(meeting: dict) -> str:
     meeting gets its topic plus the Pacific start date and time, so two
     meetings on one day never share a file."""
     start = meeting.get("start_time", "")
+    if is_new_wm(meeting):
+        return safe_filename(NEW_WM_FILE_TOPIC, start)
     if is_prayer_gathering(meeting):
         return safe_filename(PRAYER_FILE_TOPIC, start)
     try:
@@ -343,10 +360,10 @@ def csv_exists_for_meeting(meeting: dict, output_dir: Path) -> bool:
         return True
     if (output_dir / f"DONE_{filename}").exists():
         return True
-    if not is_prayer_gathering(meeting):
+    if not (is_prayer_gathering(meeting) or is_new_wm(meeting)):
         return False
 
-    # 2. Date-based fallback check, prayer gatherings only (robust against topic adjustments or older naming styles)
+    # 2. Date-based fallback check, one file per day for the prayer gatherings (robust against topic adjustments or older naming styles)
     try:
         start_time = meeting.get("start_time", "")
         dt = datetime.fromisoformat(start_time.replace("Z", "+00:00")).astimezone(PACIFIC)
@@ -536,7 +553,7 @@ def main():
                 print(f"  Saved → {filepath}")
                 saved += 1
 
-        print(f"\nDone. {saved} CSV file(s) written to: {OUTPUT_DIR} and {OTHER_OUTPUT_DIR}")
+        print(f"\nDone. {saved} CSV file(s) written to: {OUTPUT_DIR}, {NEW_WM_OUTPUT_DIR} and {OTHER_OUTPUT_DIR}")
         print(f"  (Skipped existing: {skipped_existing}, Low participants: {skipped_low})")
         return f"{saved} files saved, {skipped_existing} existing skipped"
 
