@@ -76,6 +76,9 @@ DRIVE_MY_DRIVE = storage_path(
     Path("/Users/anthony/Google Drive/My Drive"),
 )
 OUTPUT_DIR = DRIVE_MY_DRIVE / "Automation" / "Zoom Reports" / "MPG Zoom Reports"
+# Every other meeting with enough people goes here, so its files never mix into
+# the folder the attendance sheet reads.
+OTHER_OUTPUT_DIR = DRIVE_MY_DRIVE / "Automation" / "Zoom Reports" / "Other Meetings"
 
 
 class DriveUnavailable(Exception):
@@ -117,10 +120,18 @@ def ensure_output_dir():
     traceback, and launchd recording a failure the Watchman then reported.
     """
     _drive_retry(OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
+    _drive_retry(OTHER_OUTPUT_DIR.mkdir, parents=True, exist_ok=True)
 
 BASE_URL = "https://api.zoom.us/v2"
-TOPIC_FILTER = "7:00 AM Prayer Gathering"  # only process meetings containing this string
-MIN_PARTICIPANTS = 11                       # skip meetings with fewer participants than this
+# The prayer gathering is recognised by its meeting ID or by "Prayer Gathering"
+# in the topic. Meeting 88212834705 ("7:00 AM WM Prayer Gathering") started
+# 2026-11-02; earlier gatherings used the topic "7:00 AM Prayer Gathering".
+PRAYER_MEETING_IDS = {88212834705}
+PRAYER_TOPIC_KEY = "Prayer Gathering"
+# The attendance sheet only reads files named "7-00 AM Prayer Gathering - <date>.csv",
+# so prayer gathering files keep that name whatever the meeting topic says.
+PRAYER_FILE_TOPIC = "7:00 AM Prayer Gathering"
+MIN_PARTICIPANTS = 3  # skip any meeting with fewer different people than this (Anthony, 2026-10-30)
 
 # ---------------------------------------------------------------------------
 # Auth
@@ -224,11 +235,45 @@ def safe_filename(topic: str, start_time: str) -> str:
     except (ValueError, AttributeError):
         date_str = "unknown-date"
 
+    return f"{clean_topic(topic)} - {date_str}.csv"
+
+
+def clean_topic(topic: str) -> str:
     # Strip characters not allowed in macOS filenames
     safe_topic = re.sub(r'[/:*?"<>|\\]', "-", topic).strip()
-    safe_topic = re.sub(r"\s+", " ", safe_topic)[:80]  # cap length
+    return re.sub(r"\s+", " ", safe_topic)[:80]  # cap length
 
-    return f"{safe_topic} - {date_str}.csv"
+
+def is_prayer_gathering(meeting: dict) -> bool:
+    return (meeting.get("id") in PRAYER_MEETING_IDS
+            or PRAYER_TOPIC_KEY in meeting.get("topic", ""))
+
+
+def output_dir_for(meeting: dict) -> Path:
+    return OUTPUT_DIR if is_prayer_gathering(meeting) else OTHER_OUTPUT_DIR
+
+
+def report_filename(meeting: dict) -> str:
+    """Prayer gatherings keep the name the attendance sheet reads; any other
+    meeting gets its topic plus the Pacific start date and time, so two
+    meetings on one day never share a file."""
+    start = meeting.get("start_time", "")
+    if is_prayer_gathering(meeting):
+        return safe_filename(PRAYER_FILE_TOPIC, start)
+    try:
+        dt = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(PACIFIC)
+        stamp = dt.strftime("%Y-%m-%d %H%M")
+    except (ValueError, AttributeError):
+        stamp = "unknown-date"
+    return f"{clean_topic(meeting.get('topic', 'Untitled Meeting'))} - {stamp}.csv"
+
+
+def count_people(participants: list[dict]) -> int:
+    """Different people, not rows: someone who drops and rejoins has several rows."""
+    keys = {(p.get("name") or p.get("user_email") or p.get("id") or "").strip().lower()
+            for p in participants}
+    keys.discard("")
+    return len(keys)
 
 
 def format_zoom_time(iso_str: str) -> str:
@@ -265,11 +310,7 @@ def format_participant(p: dict) -> dict:
 
 def save_participants_csv(meeting: dict, participants: list[dict], output_dir: Path) -> Path:
     """Write participant list to a CSV file and return the path."""
-    filename = safe_filename(
-        meeting.get("topic", "Untitled Meeting"),
-        meeting.get("start_time", ""),
-    )
-    filepath = output_dir / filename
+    filepath = output_dir / report_filename(meeting)
 
     if not participants:
         print(f"  (no participants recorded — skipping)")
@@ -295,19 +336,17 @@ def save_participants_csv(meeting: dict, participants: list[dict], output_dir: P
 
 def csv_exists_for_meeting(meeting: dict, output_dir: Path) -> bool:
     """Check if a participant report CSV already exists for the given meeting."""
-    # Build default filename
-    filename = safe_filename(
-        meeting.get("topic", "Untitled Meeting"),
-        meeting.get("start_time", ""),
-    )
-    
+    filename = report_filename(meeting)
+
     # 1. Direct match check
     if (output_dir / filename).exists():
         return True
     if (output_dir / f"DONE_{filename}").exists():
         return True
+    if not is_prayer_gathering(meeting):
+        return False
 
-    # 2. Date-based fallback check (robust against topic adjustments or older naming styles)
+    # 2. Date-based fallback check, prayer gatherings only (robust against topic adjustments or older naming styles)
     try:
         start_time = meeting.get("start_time", "")
         dt = datetime.fromisoformat(start_time.replace("Z", "+00:00")).astimezone(PACIFIC)
@@ -410,8 +449,7 @@ def main():
                 continue
             for m in meetings:
                 uuid = m.get("uuid")
-                topic = m.get("topic", "")
-                if uuid and uuid not in seen_uuids and TOPIC_FILTER in topic:
+                if uuid and uuid not in seen_uuids:
                     seen_uuids.add(uuid)
                     all_meetings.append(m)
 
@@ -430,26 +468,26 @@ def main():
             dt = datetime.fromisoformat(start_time.replace("Z", "+00:00")).astimezone(PACIFIC)
             date_str = dt.strftime("%Y-%m-%d")
             
-            exists = csv_exists_for_meeting(meeting, OUTPUT_DIR)
-            
+            exists = csv_exists_for_meeting(meeting, output_dir_for(meeting))
+            topic = meeting.get("topic", "")
+
             if exists:
                 present_count += 1
                 # Detailed logging is skipped for present items to keep stdout clean
             else:
-                # Retrieve participants list to verify if it was a genuine meeting (>= 11 participants)
+                # Retrieve participants list to verify it was a genuine meeting
                 uuid = meeting.get("uuid")
                 try:
-                    participants = get_participants(uuid, headers)
-                    p_count = len(participants)
+                    p_count = count_people(get_participants(uuid, headers))
                 except Exception:
                     p_count = 0
-                
+
                 if p_count < MIN_PARTICIPANTS:
                     skipped_count += 1
-                    print(f"[-] Date: {date_str} | Zoom Start: {start_time} | Skipped (only {p_count} participants)")
+                    print(f"[-] Date: {date_str} | {topic} | Zoom Start: {start_time} | Skipped (only {p_count} people)")
                 else:
                     missing_count += 1
-                    print(f"[!] Date: {date_str} | Zoom Start: {start_time} | MISSING | {p_count} participants")
+                    print(f"[!] Date: {date_str} | {topic} | Zoom Start: {start_time} | MISSING | {p_count} people")
                     
         print("\n=== Audit Summary ===")
         print(f"  Total Checked: {len(all_meetings)}")
@@ -473,7 +511,8 @@ def main():
             date_str = dt.strftime("%Y-%m-%d")
             
             # Check duplicate
-            if csv_exists_for_meeting(meeting, OUTPUT_DIR):
+            out_dir = output_dir_for(meeting)
+            if csv_exists_for_meeting(meeting, out_dir):
                 skipped_existing += 1
                 continue
                 
@@ -485,18 +524,19 @@ def main():
                 print(f"  Could not fetch participants: {e}")
                 continue
 
-            print(f"  {len(participants)} participant record(s)")
-            if len(participants) < MIN_PARTICIPANTS:
-                print(f"  (fewer than {MIN_PARTICIPANTS} participants — skipping)")
+            people = count_people(participants)
+            print(f"  {len(participants)} participant record(s), {people} different people")
+            if people < MIN_PARTICIPANTS:
+                print(f"  (fewer than {MIN_PARTICIPANTS} people — skipping)")
                 skipped_low += 1
                 continue
-                
-            filepath = save_participants_csv(meeting, participants, OUTPUT_DIR)
+
+            filepath = save_participants_csv(meeting, participants, out_dir)
             if participants:
                 print(f"  Saved → {filepath}")
                 saved += 1
 
-        print(f"\nDone. {saved} CSV file(s) written to: {OUTPUT_DIR}")
+        print(f"\nDone. {saved} CSV file(s) written to: {OUTPUT_DIR} and {OTHER_OUTPUT_DIR}")
         print(f"  (Skipped existing: {skipped_existing}, Low participants: {skipped_low})")
         return f"{saved} files saved, {skipped_existing} existing skipped"
 
