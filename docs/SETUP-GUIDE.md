@@ -48,6 +48,6 @@ The script is scheduled to run daily at 9:00 AM using a macOS LaunchAgent.
 ## 3. Google Drive Path
 
 The script saves reports to your Google Drive. The default path is:
-`/Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/IWBA - Las Vegas Work Mission/MPG Zoom Reports`
+`/Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Automation/Zoom Reports/` (three folders: `MPG Zoom Reports`, `New WM Prayer Gathering Reports`, `Other Meetings`)
 
 Make sure you are logged into Google Drive for Desktop on your Mac so that this folder path is available.

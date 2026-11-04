@@ -57,7 +57,7 @@ Point the lobby TV's browser at `https://<your-site>.web.app/?tv=1`.
   - Verify the master sheet has the July assignments from Copy #3 before trashing it
 
 ## 7. Glance at the dashboard occasionally
-Open `~/Automation/dashboard/dashboard.html` (or run `refresh.sh` first). Every job
+(Updated 2026-11-03: the HTML dashboard was retired on 2026-07-27; double-click `~/Automation/dashboard/Refresh Dashboard.command` instead, which runs the Watchman report.) Every job
 now reports a heartbeat; red means failed or stale. The song-ingest job will show
 "No heartbeat yet" until its next 12-hour run.
 

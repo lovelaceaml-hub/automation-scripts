@@ -524,9 +524,6 @@ def main():
             start = meeting.get("start_time", "")
             uuid  = meeting.get("uuid", "")
             
-            dt = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(PACIFIC)
-            date_str = dt.strftime("%Y-%m-%d")
-            
             # Check duplicate
             out_dir = output_dir_for(meeting)
             if csv_exists_for_meeting(meeting, out_dir):

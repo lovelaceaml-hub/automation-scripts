@@ -19,7 +19,7 @@ else
         month="${BASH_REMATCH[1]}"
         day="${BASH_REMATCH[2]}"
         year="${BASH_REMATCH[3]}"
-        target_date=$(printf "%04d-%02d-%02d" "$year" "$month" "$day")
+        target_date=$(printf "%04d-%02d-%02d" "$((10#$year))" "$((10#$month))" "$((10#$day))")
         echo "Using date: $target_date"
     else
         echo "ERROR: Invalid date format. Please use MM/DD/YYYY."

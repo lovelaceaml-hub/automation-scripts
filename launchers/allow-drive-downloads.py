@@ -13,6 +13,9 @@ import ctypes
 import os
 import sys
 
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
+
 IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES = 3
 IOPOL_SCOPE_PROCESS = 0
 IOPOL_MATERIALIZE_DATALESS_FILES_ON = 2

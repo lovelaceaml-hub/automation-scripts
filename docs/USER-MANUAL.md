@@ -6,7 +6,7 @@ This tool manages the process of downloading participant attendance lists from Z
 
 ## 1. How the Automated Pipeline Works
 
-1. **Daily Zoom Fetch (9:00 AM)**: Every morning at 9:00 AM, your Mac automatically runs this script. It connects to the Zoom API, searches for any meetings named **"7:00 AM Prayer Gathering"** in the last **14 days**, and checks if they are saved in Google Drive. If any day is missing, it downloads it.
+1. **Daily Zoom Fetch (9:00 AM)**: Every morning at 9:00 AM, your Mac automatically runs this script. It connects to the Zoom API, searches the last **14 days** of Zoom meetings (the prayer gathering, the new Work Mission gathering, and any other meeting with 3 or more people), and checks if they are saved in Google Drive. If any day is missing, it downloads it.
 2. **Daily Sheet Ingest (10:00 AM)**: Every morning at 10:00 AM, Google Sheets reads the CSV files from Drive and inserts checkmarks (✓) for participants who attended for **5 minutes or more**.
 
 ---
@@ -22,7 +22,7 @@ If you suspect some days have been missed, you can run an audit/check to see exa
    ```
 3. This will scan the last 60 days of Zoom history. It will output a clean report showing:
    - `[!] MISSING` for genuine meetings that have no file in Google Drive.
-   - `[-] Skipped` for sessions that had fewer than 11 participants (typically connection tests or quick restarts).
+   - `[-] Skipped` for sessions that had fewer than 3 different people (typically connection tests or quick restarts).
 
 ---
 
