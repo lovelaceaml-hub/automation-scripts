@@ -1,8 +1,11 @@
 # MPG Zoom Pull (Apps Script)
 
-Pulls the Zoom participant report for each **7:00 AM Prayer Gathering** and
-saves it as a CSV in the Drive folder **MPG Zoom Reports**, every morning, in
-Google's cloud. It replaces the Mac job `~/Automation/zoom_participant_reports.py`
+Pulls the Zoom participant report for every meeting with 3 or more different
+people and saves it as a CSV, every morning, in Google's cloud: the **7:00 AM
+Prayer Gathering** into **MPG Zoom Reports**, the new Work Mission gathering into
+**New WM Prayer Gathering Reports**, and everything else into **Other Meetings**
+(Script Properties `REPORTS_FOLDER_ID`, `NEW_WM_FOLDER_ID`, `OTHER_FOLDER_ID`
+override the built-in folder ids). It replaces the Mac job `~/Automation/zoom_participant_reports.py`
 (LaunchAgent `com.anthony.zoom-reports`), so the Mac no longer has to be awake
 at 9 AM. The attendance sheet's own script (`../attendance_ingest.gs`) keeps
 reading the folder exactly as before.
@@ -10,7 +13,10 @@ reading the folder exactly as before.
 The CSVs are byte-identical to the Python script's: same file name (UTC date
 of the meeting start), same columns, same Pacific times, same rounding, same
 skip rules (an existing file, a `DONE_` file or any file for that Pacific date;
-fewer than 11 participant rows). `test/zoom_pull.test.js` proves it by running
+fewer than 3 different people). The UTC-date name and the Pacific-date
+fallback apply to the two prayer-gathering folders; "Other Meetings" files are
+named with the Pacific date and time and only skip an exact-name match.
+`test/zoom_pull.test.js` proves it by running
 both on the same input.
 
 ## Why a separate project

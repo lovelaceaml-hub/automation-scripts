@@ -47,7 +47,8 @@ def get_secret(name: str) -> str | None:
             ["security", "find-generic-password", "-w", "-s", "zoom-reports", "-a", name],
             capture_output=True, text=True, check=True,
         ).stdout.strip() or None
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        # FileNotFoundError: no `security` tool (not a Mac); report it as missing.
         return None
 
 
@@ -523,9 +524,6 @@ def main():
             topic = meeting.get("topic", "Untitled Meeting")
             start = meeting.get("start_time", "")
             uuid  = meeting.get("uuid", "")
-            
-            dt = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(PACIFIC)
-            date_str = dt.strftime("%Y-%m-%d")
             
             # Check duplicate
             out_dir = output_dir_for(meeting)

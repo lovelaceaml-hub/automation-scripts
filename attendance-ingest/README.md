@@ -1,7 +1,7 @@
 # MPG Attendance Auto-Ingest
 
 Closes the last mile of the Zoom pipeline: the daily participant CSVs that
-`~/Documents/zoom_participant_reports.py` already drops into Drive →
+`~/Automation/zoom_participant_reports.py` already drops into Drive →
 `IWBA - Las Vegas Work Mission/MPG Zoom Reports/` get ingested into the
 **2026 Morning Prayer Gathering Attendance** sheet automatically. No more
 hand-entering ~22 checkmarks every morning (~300+ times a year).
