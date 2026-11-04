@@ -47,7 +47,8 @@ def get_secret(name: str) -> str | None:
             ["security", "find-generic-password", "-w", "-s", "zoom-reports", "-a", name],
             capture_output=True, text=True, check=True,
         ).stdout.strip() or None
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        # FileNotFoundError: no `security` tool (not a Mac); report it as missing.
         return None
 
 
