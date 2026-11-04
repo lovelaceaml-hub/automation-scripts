@@ -38,7 +38,7 @@ Initially, the script only pulled reports for "today". If the Mac was asleep or 
 To resolve this, the default behavior was changed to search Zoom meetings for the last **14 days**. For each meeting found, it checks if a corresponding report already exists in Drive. If missing, it downloads it. This means the script automatically backfills any missed meetings the next time it runs successfully.
 
 ### Duplicate Prevention
-Instead of exact file-path matching, duplicate checking is done using a date-suffix check (`*YYYY-MM-DD.csv`). This prevents duplicate downloads when files have been renamed (such as having a `DONE_` prefix appended by older workflows).
+Instead of exact file-path matching, duplicate checking for the two prayer-gathering folders is done using a date-suffix check (`*YYYY-MM-DD.csv`). This prevents duplicate downloads when files have been renamed (such as having a `DONE_` prefix appended by older workflows).
 
 ### Meeting Filtering
 Every meeting in the date range is considered (updated 2026-10-30). Each report goes to one of three Drive folders under `My Drive/Automation/Zoom Reports/`:

@@ -13,7 +13,10 @@ reading the folder exactly as before.
 The CSVs are byte-identical to the Python script's: same file name (UTC date
 of the meeting start), same columns, same Pacific times, same rounding, same
 skip rules (an existing file, a `DONE_` file or any file for that Pacific date;
-fewer than 3 different people). `test/zoom_pull.test.js` proves it by running
+fewer than 3 different people). The UTC-date name and the Pacific-date
+fallback apply to the two prayer-gathering folders; "Other Meetings" files are
+named with the Pacific date and time and only skip an exact-name match.
+`test/zoom_pull.test.js` proves it by running
 both on the same input.
 
 ## Why a separate project
