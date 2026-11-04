@@ -1,0 +1,3 @@
+#!/bin/bash
+# Weekly. Mac job because the logs exist only on this Mac and must be encrypted here.
+exec /usr/bin/python3 -I "$HOME/Automation/launchers/allow-drive-downloads.py" /usr/bin/python3 -I "$HOME/Automation/session-log-archive/archive_logs.py" run
