@@ -1,9 +1,10 @@
 #!/bin/bash
 # Double-click this file in Finder to run the Zoom participant report manually.
 
-export ZOOM_ACCOUNT_ID="wXIu4spzSdqDB9aZcW2Aqg"
-export ZOOM_CLIENT_ID="LyYUFZ3aRsuWpMfrT0qlKg"
-export ZOOM_CLIENT_SECRET="0FDfYv2H0sT64231D3hoYfe65IUlb0wn"
+# Zoom credentials are read from the environment (ZOOM_ACCOUNT_ID,
+# ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET). If they are not set, the Python script
+# falls back to the macOS Keychain service "zoom-reports". Never put the values
+# in this file.
 
 # Prompt for date
 read -rp "Enter date (MM/DD/YYYY) or press Enter for yesterday: " raw_date
@@ -29,7 +30,7 @@ fi
 
 echo ""
 echo "Running Zoom participant report..."
-/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 /Users/anthony/Documents/zoom_participant_reports.py --date "$target_date"
+/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 /Users/anthony/Automation/zoom_participant_reports.py --date "$target_date"
 
 echo ""
 read -rp "Done. Press Enter to close."
