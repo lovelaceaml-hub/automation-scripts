@@ -7,4 +7,7 @@ file-organizer/
 __pycache__/
 alerts/
 fleet-status.json
+fleet-status.watchman.json
 fleet-ping-state.json
+github-check/launchd.log
+github-check/latest.txt

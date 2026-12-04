@@ -1,0 +1,51 @@
+[
+ {
+  "rank": 1,
+  "title": "Compare the November forecast with October on the same four weeks (B171)",
+  "benefit": "stops a false \"forecast fell\" reading in the first November accuracy report, due 2026-11-01.",
+  "size": "small",
+  "file": "proposals/2026-10-30-project-forecast-four-week-compare.md"
+ },
+ {
+  "rank": 2,
+  "title": "Check that AdvanceClaim payers keep Boxes 9a and 9b off",
+  "benefit": "removes a manual reopen after every payer save and catches a wrong setting within a day.",
+  "size": "small to medium, and first confirm that AdvanceClaim can export payer settings",
+  "file": "proposals/2026-10-30-project-payer-9ab-settings-check.md"
+ },
+ {
+  "rank": 3,
+  "title": "Forecast weeks a whole claim lands in (B176): pick one of three ways so claims below one half and the weeks 3 and 4 gap show in the forecast",
+  "benefit": "a weekly forecast that matches the claim list, before the November accuracy report.",
+  "size": "small, once Anthony picks",
+  "file": "proposals/2026-10-30-project-forecast-weeks-whole-claims.md"
+ },
+ {
+  "rank": 4,
+  "title": "Warn when RCM Inputs is missing a newer tab (B132): a restored old copy is named as missing, instead of passing silently",
+  "benefit": "catches a silently lost rule or contract tab on the next run.",
+  "size": "small",
+  "file": "proposals/2026-10-30-project-warn-missing-input-tabs.md"
+ },
+ {
+  "rank": 5,
+  "title": "Flag an expected payment that paid claims far exceed before the collection rate reads wrong (B168)",
+  "benefit": "stops a silent 377% and 309% reading in May and June, and shows a bad entry within one run.",
+  "size": "small",
+  "file": "proposals/2026-10-30-project-expected-payment-sanity-check.md"
+ },
+ {
+  "rank": 6,
+  "title": "Split a posted-basis contract shortfall into patient share and the rest (B114, with B95)",
+  "benefit": "lets Anthony decide the Kaiser California mileage appeal from the report, with patient share shown rather than guessed.",
+  "size": "small to medium",
+  "file": "proposals/2026-10-30-project-posted-cost-share-split.md"
+ },
+ {
+  "rank": 7,
+  "title": "Check the No Surprises Act day count and coverage test, and start the agreement tags (B157)",
+  "benefit": "confirms or corrects the air ambulance negotiation dates before the open windows close.",
+  "size": "small (reading first, build only if the day count changes)",
+  "file": "proposals/2026-10-30-project-nsa-rules-and-tags.md"
+ }
+]

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.anthony.projects-map</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>/Users/anthony/.claude/scripts/generate-projects-map.py</string>
+  </array>
+
+  <!-- 7:30 AM, just before Watchman's 7:45 check, so the map is current
+       before the first session of the day and Watchman notices if it dies. -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>7</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/Users/anthony/.claude/audit-reports/projects-map.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/anthony/.claude/audit-reports/projects-map.log</string>
+</dict>
+</plist>

@@ -8,6 +8,9 @@
 	<array>
 		<string>/usr/bin/python3</string>
 		<string>-I</string>
+		<string>/Users/anthony/Automation/launchers/allow-drive-downloads.py</string>
+		<string>/usr/bin/python3</string>
+		<string>-I</string>
 		<string>/Users/anthony/Automation/wmc-academy/sabbath_weekly.py</string>
 	</array>
 	<key>RunAtLoad</key>

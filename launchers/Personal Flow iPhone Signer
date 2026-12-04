@@ -1,0 +1,15 @@
+#!/bin/bash
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+LOG_DIR="$HOME/.personal-flow/logs"
+mkdir -p "$LOG_DIR"
+chmod 700 "$LOG_DIR"
+
+TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if /bin/bash "$HOME/Projects/personal-flow/scripts/resign-iphone.sh" --auto >>"$LOG_DIR/iphone-signer.log" 2>&1; then
+  STATUS="ok"
+else
+  STATUS="error"
+fi
+
+mkdir -p "$HOME/Automation"
+printf '{"job":"personal-flow-signer","ts":"%s","status":"%s"}\n' "$TS" "$STATUS" >> "$HOME/Automation/heartbeats.jsonl"

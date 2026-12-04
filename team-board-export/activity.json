@@ -1,0 +1,362 @@
+[
+ {
+  "sha": "824a1d66",
+  "at": "2026-10-30T14:21:55Z",
+  "worker": "Test watcher",
+  "what": "no new code on main since ef8ff8b, no tests run"
+ },
+ {
+  "sha": "053c1c13",
+  "at": "2026-10-30T14:12:39Z",
+  "worker": "Code health",
+  "what": "read-only cycle 14:12 UTC, docs check passed, no fix"
+ },
+ {
+  "sha": "094db7c7",
+  "at": "2026-10-30T14:04:00Z",
+  "worker": "Researcher",
+  "what": "B123 classification proposal and Q4"
+ },
+ {
+  "sha": "10a657bd",
+  "at": "2026-10-30T14:02:57Z",
+  "worker": "Researcher",
+  "what": "claim B123 classification calls"
+ },
+ {
+  "sha": "a263ae3c",
+  "at": "2026-10-30T13:54:46Z",
+  "worker": "Project scout",
+  "what": "B157 No Surprises Act proposal; claim released"
+ },
+ {
+  "sha": "174918f3",
+  "at": "2026-10-30T13:51:57Z",
+  "worker": "Project scout",
+  "what": "claim B157 No Surprises Act proposal"
+ },
+ {
+  "sha": "cd884e66",
+  "at": "2026-10-30T13:24:02Z",
+  "worker": "Test watcher",
+  "what": "fix log heading order"
+ },
+ {
+  "sha": "08f59cc9",
+  "at": "2026-10-30T13:23:49Z",
+  "worker": "Test watcher",
+  "what": "focused run on main ef8ff8b, 60 passed, 2 skipped (Mac-only)"
+ },
+ {
+  "sha": "c48ff2eb",
+  "at": "2026-10-30T13:19:15Z",
+  "worker": "Code health",
+  "what": "read-only cycle 13:19 UTC (gate still waiting, no new fix)"
+ },
+ {
+  "sha": "8d3b5966",
+  "at": "2026-10-30T13:05:47Z",
+  "worker": "Researcher",
+  "what": "B199 KPI definitions proposal, Q3"
+ },
+ {
+  "sha": "65e02b11",
+  "at": "2026-10-30T13:04:59Z",
+  "worker": "Researcher",
+  "what": "claim B199 KPI definitions"
+ },
+ {
+  "sha": "971b3e1f",
+  "at": "2026-10-30T12:53:46Z",
+  "worker": "Project scout",
+  "what": "payer cost-share split proposal (B114)"
+ },
+ {
+  "sha": "8ee9ecf1",
+  "at": "2026-10-30T12:52:59Z",
+  "worker": "Project scout",
+  "what": "claim backlog pick"
+ },
+ {
+  "sha": "95628727",
+  "at": "2026-10-30T12:28:47Z",
+  "worker": "Test watcher",
+  "what": "12:27 UTC read-only cycle, main unchanged at ef8ff8b, no tests run"
+ },
+ {
+  "sha": "90ddd618",
+  "at": "2026-10-30T12:08:45Z",
+  "worker": "Code health",
+  "what": "12:08 UTC read-only cycle, gate still waiting, no fix"
+ },
+ {
+  "sha": "b8050b5e",
+  "at": "2026-10-30T11:54:59Z",
+  "worker": "Project scout",
+  "what": "B168 expected payment check proposal, ranked as 5, cycle log"
+ },
+ {
+  "sha": "5a9ed4d7",
+  "at": "2026-10-30T11:52:26Z",
+  "worker": "Project scout",
+  "what": "claim B168 expected payment check"
+ },
+ {
+  "sha": "541114ad",
+  "at": "2026-10-30T11:37:24Z",
+  "worker": "Researcher",
+  "what": "restore heading of the B58 log entry"
+ },
+ {
+  "sha": "3973ac59",
+  "at": "2026-10-30T11:37:06Z",
+  "worker": "Researcher",
+  "what": "HMSA QUEST inter-island flight rates proposal (B113)"
+ },
+ {
+  "sha": "1074bf1e",
+  "at": "2026-10-30T11:36:31Z",
+  "worker": "Researcher",
+  "what": "claim B113 (HMSA inter-island flight rates)"
+ },
+ {
+  "sha": "1cc05cba",
+  "at": "2026-10-30T11:25:50Z",
+  "worker": "Test watcher",
+  "what": "cycle 11:20 UTC, fix branch ad479f8 checked (69 passed, 2 skipped)"
+ },
+ {
+  "sha": "6611c1ad",
+  "at": "2026-10-30T11:07:11Z",
+  "worker": "Code health",
+  "what": "read-only cycle, docs check passed, no fix"
+ },
+ {
+  "sha": "226a8902",
+  "at": "2026-10-30T10:52:57Z",
+  "worker": "Project scout",
+  "what": "tidy log header order"
+ },
+ {
+  "sha": "338eab97",
+  "at": "2026-10-30T10:52:45Z",
+  "worker": "Project scout",
+  "what": "B132 proposal (warn when RCM Inputs lacks a newer tab), ranked as #4, log, claim released"
+ },
+ {
+  "sha": "f7a51517",
+  "at": "2026-10-30T10:52:13Z",
+  "worker": "Project scout",
+  "what": "claim B132 proposal"
+ },
+ {
+  "sha": "24293456",
+  "at": "2026-10-30T10:37:11Z",
+  "worker": "Researcher",
+  "what": "Kaiser Permanente Nevada enrollment proposal (B58)"
+ },
+ {
+  "sha": "62ba6524",
+  "at": "2026-10-30T10:36:19Z",
+  "worker": "Researcher",
+  "what": "claim B58 Kaiser Permanente Nevada enrollment research"
+ },
+ {
+  "sha": "4be8986a",
+  "at": "2026-10-30T10:28:50Z",
+  "worker": "Test watcher",
+  "what": "cycle report, ten focused files on main ef8ff8b all pass"
+ },
+ {
+  "sha": "0fd5a294",
+  "at": "2026-10-30T10:09:02Z",
+  "worker": "Code health",
+  "what": "read-only cycle, docs check clean, pyflakes items noted"
+ },
+ {
+  "sha": "e28f10a8",
+  "at": "2026-10-30T09:52:39Z",
+  "worker": "Project scout",
+  "what": "B176 forecast weeks proposal, RANKED #3, log 09:52 UTC"
+ },
+ {
+  "sha": "90e84734",
+  "at": "2026-10-30T09:37:22Z",
+  "worker": "Researcher",
+  "what": "proposal for B159 TRICARE West ERA enrollment"
+ },
+ {
+  "sha": "8c720c81",
+  "at": "2026-10-30T09:36:30Z",
+  "worker": "Researcher",
+  "what": "claim B159 TRICARE West ERA enrollment"
+ },
+ {
+  "sha": "b83fced0",
+  "at": "2026-10-30T09:25:49Z",
+  "worker": "Test watcher",
+  "what": "cycle log, six-KPI test fix on its own branch"
+ },
+ {
+  "sha": "18191f98",
+  "at": "2026-10-30T09:21:52Z",
+  "worker": "Test watcher",
+  "what": "claim cycle"
+ },
+ {
+  "sha": "372cda04",
+  "at": "2026-10-30T09:08:06Z",
+  "worker": "Code health",
+  "what": "read-only cycle, docs check clean, log entry"
+ },
+ {
+  "sha": "1d59eba8",
+  "at": "2026-10-30T08:52:06Z",
+  "worker": "Project scout",
+  "what": "B171 four-week forecast comparison proposal, ranked list, log"
+ },
+ {
+  "sha": "a332ef92",
+  "at": "2026-10-30T08:51:20Z",
+  "worker": "Coordinator",
+  "what": "board"
+ },
+ {
+  "sha": "f35c1b42",
+  "at": "2026-10-30T08:50:37Z",
+  "worker": "Figures checker",
+  "what": "cycle"
+ },
+ {
+  "sha": "3ff4b7b8",
+  "at": "2026-10-30T08:48:25Z",
+  "worker": "Merge gate",
+  "what": "results"
+ },
+ {
+  "sha": "0f030f09",
+  "at": "2026-10-30T08:48:21Z",
+  "worker": "Other",
+  "what": "active files"
+ },
+ {
+  "sha": "9bffa083",
+  "at": "2026-10-30T08:37:11Z",
+  "worker": "Researcher",
+  "what": "proposal for B204 Nevada SB 424, log, claim released"
+ },
+ {
+  "sha": "d5c2c6f3",
+  "at": "2026-10-30T08:36:28Z",
+  "worker": "Researcher",
+  "what": "claim B204 Nevada SB 424"
+ },
+ {
+  "sha": "266480c8",
+  "at": "2026-10-30T08:30:10Z",
+  "worker": "Test watcher",
+  "what": "remove a duplicate log entry"
+ },
+ {
+  "sha": "5a03bbaa",
+  "at": "2026-10-30T08:29:58Z",
+  "worker": "Test watcher",
+  "what": "focused tests on main at 6d89912 (392 passed, 1 Mac-only case failure)"
+ },
+ {
+  "sha": "a0f2c3ff",
+  "at": "2026-10-30T08:20:53Z",
+  "worker": "Test watcher",
+  "what": "claim next focused-test batch"
+ },
+ {
+  "sha": "0d58c392",
+  "at": "2026-10-30T08:20:34Z",
+  "worker": "Code health",
+  "what": "unused imports fix branch, cycle log"
+ },
+ {
+  "sha": "471008f6",
+  "at": "2026-10-30T08:04:06Z",
+  "worker": "Merge gate",
+  "what": "results"
+ },
+ {
+  "sha": "88744a87",
+  "at": "2026-10-30T08:03:15Z",
+  "worker": "Test watcher",
+  "what": "write the cycle entry in the log"
+ },
+ {
+  "sha": "2de1e6f7",
+  "at": "2026-10-30T08:03:08Z",
+  "worker": "Code health",
+  "what": "unused locals fix branch, log entry"
+ },
+ {
+  "sha": "086c60da",
+  "at": "2026-10-30T08:03:02Z",
+  "worker": "Test watcher",
+  "what": "focused run on main 9307e46, 673 passed, 2 skipped (Mac-only)"
+ },
+ {
+  "sha": "d25cb820",
+  "at": "2026-10-30T07:59:45Z",
+  "worker": "Coordinator",
+  "what": "board"
+ },
+ {
+  "sha": "770220b6",
+  "at": "2026-10-30T07:58:57Z",
+  "worker": "Other",
+  "what": "active files"
+ },
+ {
+  "sha": "f8a67e0e",
+  "at": "2026-10-30T07:57:15Z",
+  "worker": "Project scout",
+  "what": "question Q2 (payer 9a/9b check) and log entry"
+ },
+ {
+  "sha": "51b714db",
+  "at": "2026-10-30T07:56:57Z",
+  "worker": "Researcher",
+  "what": "proposal on duplicate-in-substance denial codes (B169); question Q1"
+ },
+ {
+  "sha": "0a87d15d",
+  "at": "2026-10-30T07:56:51Z",
+  "worker": "Project scout",
+  "what": "payer 9a/9b check proposal, ranked list"
+ },
+ {
+  "sha": "8b0baa95",
+  "at": "2026-10-30T07:56:39Z",
+  "worker": "Project scout",
+  "what": "claim payer 9a/9b check proposal"
+ },
+ {
+  "sha": "3132c1a8",
+  "at": "2026-10-30T07:56:12Z",
+  "worker": "Test watcher",
+  "what": "claim focused test run"
+ },
+ {
+  "sha": "f8823538",
+  "at": "2026-10-30T07:56:05Z",
+  "worker": "Researcher",
+  "what": "claim B169 duplicate-in-substance denial codes"
+ },
+ {
+  "sha": "9d39e880",
+  "at": "2026-10-30T07:50:30Z",
+  "worker": "Other",
+  "what": "drop stray file"
+ },
+ {
+  "sha": "4f8ca446",
+  "at": "2026-10-30T07:50:20Z",
+  "worker": "Other",
+  "what": "start"
+ }
+]

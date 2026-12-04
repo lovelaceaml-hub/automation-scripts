@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.anthony.fleet-health</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/anthony/Automation/launchers/Fleet Health</string>
+  </array>
+
+  <!-- 6:40 AM, ahead of the 7:30 projects-map job and Watchman's 7:45 check,
+       so the fleet status file is current before the first session of the
+       day. -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>6</integer>
+    <key>Minute</key>
+    <integer>40</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/Users/anthony/Library/Logs/fleet-health.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/anthony/Library/Logs/fleet-health.log</string>
+</dict>
+</plist>

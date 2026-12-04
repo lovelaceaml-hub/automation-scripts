@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /bin/bash "/Users/anthony/Projects/agent-config/scripts/github-check.sh" "$@"

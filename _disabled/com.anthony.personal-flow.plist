@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.anthony.personal-flow</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/anthony/Projects/personal-flow/daemon/.venv/bin/python</string>
+    <string>-m</string>
+    <string>app.main</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/anthony/Projects/personal-flow/daemon</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/Users/anthony/Projects/personal-flow/daemon/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HF_HUB_OFFLINE</key><string>1</string>
+    <key>PYTHONUNBUFFERED</key><string>1</string>
+    <key>PF_DATA_DIR</key><string>/Users/anthony/.personal-flow</string>
+    <key>TOKENIZERS_PARALLELISM</key><string>false</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <!-- The daemon deliberately exits when an ASR job wedges; launchd restarting it is the
+       recovery path. ThrottleInterval keeps a genuine crash-loop from spinning thousands
+       of times a minute. -->
+  <key>ThrottleInterval</key><integer>5</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>/Users/anthony/.personal-flow/logs/daemon.log</string>
+  <key>StandardErrorPath</key><string>/Users/anthony/.personal-flow/logs/daemon.log</string>
+</dict>
+</plist>

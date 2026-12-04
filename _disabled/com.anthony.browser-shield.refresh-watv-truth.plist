@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.anthony.browser-shield.refresh-watv-truth</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Library/Frameworks/Python.framework/Versions/3.13/bin/python3</string>
+        <string>/Users/anthony/Projects/browser-shield/tools/emergency_archive.py</string>
+        <string>--site</string>
+        <string>watv.org/truth</string>
+        <string>--refresh-docx</string>
+        <string>--job-name</string>
+        <string>browser-shield-refresh-watv-truth</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+        <key>PYTHONDONTWRITEBYTECODE</key>
+        <string>1</string>
+    </dict>
+    <key>WorkingDirectory</key>
+    <string>/Users/anthony/Projects/browser-shield</string>
+    <key>StandardOutPath</key>
+    <string>/Users/anthony/Library/Logs/BrowserShield/refresh-watv-truth.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/anthony/Library/Logs/BrowserShield/refresh-watv-truth.err.log</string>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>6</integer>
+        <key>Hour</key>
+        <integer>3</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+</dict>
+</plist>
