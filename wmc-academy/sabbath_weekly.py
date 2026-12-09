@@ -24,6 +24,7 @@ Mac fails certificate checks against napi.watv.org.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import logging
@@ -32,23 +33,24 @@ import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-PREFS = ("/Users/anthony/Library/Containers/BC4B1C8B-805F-4664-A00F-0150A5EE93E2"
+USER_DIRECTORY = os.path.expanduser("~")
+PREFS = (USER_DIRECTORY + "/Library/Containers/BC4B1C8B-805F-4664-A00F-0150A5EE93E2"
          "/Data/Library/Preferences/org.watv.wmcAcademyV2.plist")
 API = "https://napi.watv.org/academy/v1"
 LANG = "en"
-STATE_DIR = "/Users/anthony/Library/Application Support/wmc-pull"
-STAGING = os.path.join(STATE_DIR, "api-docs")
+STATE_DIR = USER_DIRECTORY + "/Library/Application Support/wmc-pull"
 STATE_FILE = os.path.join(STATE_DIR, "sabbath-weekly.json")
-WORKSPACE = ("/Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com"
+WORKSPACE = (USER_DIRECTORY + "/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com"
              "/My Drive/Church/WMC Academy/Lesson Library")
 SECTION = "Sabbath School"
-PULL_SCRIPT = "/Users/anthony/Library/Scripts/wmc_pull.py"
-HEARTBEATS = "/Users/anthony/Automation/heartbeats.jsonl"
-HEADSUP = "/Users/anthony/Projects/heads-up/bin/headsup"
+PULL_SCRIPT = USER_DIRECTORY + "/Library/Scripts/wmc_pull.py"
+HEARTBEATS = USER_DIRECTORY + "/Automation/heartbeats.jsonl"
+HEADSUP = USER_DIRECTORY + "/Projects/heads-up/bin/headsup"
 JOB = "wmc-sabbath-weekly"
 EXPIRY_WARN_DAYS = 8
 
@@ -82,7 +84,8 @@ def headsup(title: str, message: str) -> None:
 def load_state() -> dict:
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -101,10 +104,13 @@ def last_monday_10am(now: datetime) -> datetime:
 
 
 def due(now: datetime, state: dict, force: bool) -> bool:
-    if force or now.weekday() == 0:
+    if force:
         return True
-    last = state.get("last_success")
-    return not last or datetime.fromisoformat(last) < last_monday_10am(now)
+    try:
+        last = datetime.fromisoformat(state.get("last_success", ""))
+        return last < last_monday_10am(now)
+    except (TypeError, ValueError):
+        return True
 
 
 def read_signin() -> str:
@@ -135,8 +141,8 @@ def read_signin() -> str:
 
 
 def get(path: str, token: str) -> bytes:
-    req = urllib.request.Request(API + path, headers={
-        "Authorization": "Bearer " + token, "Accept": "application/json"})
+    req = urllib.request.Request(API + path, headers={"Accept": "application/json"})
+    req.add_unredirected_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             return resp.read()
@@ -182,29 +188,33 @@ def run(force: bool) -> str:
 
     week = f"week {lessons[0].get('weekNo')} (weekId {lessons[0].get('weekId')})"
     staged = []
-    for lesson in lessons:
-        num = int(lesson["id"])
-        explanation = next((a for a in lesson.get("assets", []) if a.get("type") == "explanation"), None)
-        if not explanation:
-            continue
-        body = get(f"/sabbath-schools/{num}/content?languageGbSn={LANG}", token)
-        if len(body) < 50:
-            raise Stop(f"lesson {num} came back empty")
-        folder = os.path.join(STAGING, "sabbath-schools", f"{num}_{LANG}")
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, "explanation.html"), "wb") as f:
-            f.write(body)
-        if not drive_folder_for(num):
-            os.makedirs(os.path.join(WORKSPACE, SECTION,
-                                     f"{num:03d} - {safe_name(lesson.get('title') or 'Lesson')}"),
-                        exist_ok=True)
-        staged.append(num)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="api-docs-", dir=STATE_DIR) as staging:
+        for lesson in lessons:
+            num = int(lesson["id"])
+            explanation = next((a for a in lesson.get("assets", []) if a.get("type") == "explanation"), None)
+            if not explanation:
+                continue
+            body = get(f"/sabbath-schools/{num}/content?languageGbSn={LANG}", token)
+            if len(body) < 50:
+                raise Stop(f"lesson {num} came back empty")
+            folder = os.path.join(staging, "sabbath-schools", f"{num}_{LANG}")
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, "explanation.html"), "wb") as f:
+                f.write(body)
+            if not drive_folder_for(num):
+                os.makedirs(os.path.join(WORKSPACE, SECTION,
+                                         f"{num:03d} - {safe_name(lesson.get('title') or 'Lesson')}"),
+                            exist_ok=True)
+            staged.append(num)
 
-    env = dict(os.environ, WMC_APP_DOCS=STAGING, WMC_WORKSPACE=WORKSPACE)
-    pull = subprocess.run(["/usr/bin/python3", PULL_SCRIPT], env=env,
-                          capture_output=True, text=True, timeout=600)
-    if pull.returncode != 0:
-        raise Stop(f"copier exit {pull.returncode}: {(pull.stderr or pull.stdout).strip()[-300:]}")
+        if not staged:
+            raise Stop(f"{week}: server listed no downloadable Sabbath School explanations")
+        env = dict(os.environ, WMC_APP_DOCS=staging, WMC_WORKSPACE=WORKSPACE)
+        pull = subprocess.run(["/usr/bin/python3", PULL_SCRIPT], env=env,
+                              capture_output=True, text=True, timeout=600, check=False)
+        if pull.returncode != 0:
+            raise Stop(f"copier exit {pull.returncode}: {(pull.stderr or pull.stdout).strip()[-300:]}")
 
     missing = []
     for num in staged:
@@ -227,7 +237,9 @@ def run(force: bool) -> str:
 
 
 def main() -> int:
-    force = "--now" in sys.argv
+    parser = argparse.ArgumentParser(description="Download this week’s Sabbath School lessons.")
+    parser.add_argument("--now", action="store_true", help="Run again even if this week succeeded.")
+    force = parser.parse_args().now
     try:
         detail = run(force)
     except Stop as stop:

@@ -30,8 +30,8 @@ Rollback: remove the symlink and put the original file back (it is kept as
 
 `sabbath_weekly.py` runs from LaunchAgent `com.anthony.wmc-sabbath-weekly`
 (copy of the plist in this folder) every day at 10:00 AM. It does real work on
-Mondays; other days it only runs if Monday's run did not succeed (for example
-the Mac was asleep).
+Mondays. It retries after a missed or incomplete download until the week's
+lessons are confirmed in Drive.
 
 - Reads the sign-in the WMC Academy V2 app saved on this Mac and uses it only
   to call `napi.watv.org`. It never prints, logs or stores it (Anthony's

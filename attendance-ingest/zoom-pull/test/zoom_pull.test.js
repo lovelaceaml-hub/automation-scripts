@@ -2,7 +2,7 @@
 // faked, and the CSV is compared byte for byte with what the Mac's Python
 // script (zoom_participant_reports.py) writes for the same input.
 //
-// Run:  node --test attendance-ingest/zoom-pull/test/
+// Run: make check
 'use strict';
 
 const test = require('node:test');
@@ -63,7 +63,8 @@ function makeEnv({ zoom, props = {}, folderFiles = [] }) {
       getProperty: (k) => (k in store ? store[k] : null),
       setProperty: (k, v) => { store[k] = v; },
     }) },
-    CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; } }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: (k) => { delete cache[k]; } }) },
     Utilities: {
       base64Encode: (s) => Buffer.from(s).toString('base64'),
       formatDate,
@@ -207,7 +208,7 @@ test('sorts the old gathering, the new WM gathering and other meetings into thei
   assert.deepEqual(folders, ['1V1vkdJWFI_keONQWGUxsvt-L0nZH2xyq', '1h_mEMGqgUWbOM4khXrjMJNBoxFbhFVst', '1o2xHPZDbBreFMLA8iC51qHVFamAqbf1C']);
 });
 
-test('file names match the Mac Python script for all three kinds', (t) => {
+test('file names match the Mac Python script for all three kinds', () => {
   const python = process.env.PYTHON || 'python3';
   const cases = [
     { id: 82586736166, topic: '7:00 AM Prayer Gathering', start_time: '2026-10-09T14:02:48Z' },
@@ -225,7 +226,7 @@ print(json.dumps([z.report_filename(m) for m in json.loads(sys.argv[1])]))
     env: { ...process.env, ZOOM_ACCOUNT_ID: 'x', ZOOM_CLIENT_ID: 'x', ZOOM_CLIENT_SECRET: 'x', ANTHONY_STORAGE_CONFIG: '/nonexistent.json' },
     encoding: 'utf8',
   });
-  if (run.status !== 0) { t.skip('python parity unavailable'); return; }
+  assert.equal(run.status, 0, run.stderr || String(run.error || 'Python parity subprocess failed'));
   const env = makeEnv({ zoom: () => { throw new Error('no network'); }, props: PROPS });
   assert.deepEqual(cases.map((m) => env.g.zpReportName_(m)), JSON.parse(run.stdout));
 });
@@ -288,6 +289,7 @@ test('CSV and file name are byte-identical to the Mac Python script', (t) => {
   const rows = participants(12, EXTRA);
   const meeting = { topic: '7:00 AM Prayer Gathering', start_time: '2026-09-01T14:00:00Z' };
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zoom-parity-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const script = `
 import json, sys, pathlib
 sys.path.insert(0, ${JSON.stringify(REPO)})
@@ -300,13 +302,61 @@ print(path.name)
     env: { ...process.env, ZOOM_ACCOUNT_ID: 'x', ZOOM_CLIENT_ID: 'x', ZOOM_CLIENT_SECRET: 'x', ANTHONY_STORAGE_CONFIG: path.join(tmp, 'none.json') },
     encoding: 'utf8',
   });
-  if (run.status !== 0) {
-    t.skip(`python parity unavailable (${(run.stderr || '').trim().split('\n').pop()})`);
-    return;
-  }
+  assert.equal(run.status, 0, run.stderr || String(run.error || 'Python parity subprocess failed'));
   const pyName = run.stdout.trim();
   const pyCsv = fs.readFileSync(path.join(tmp, pyName), 'utf8');
   const env = makeEnv({ zoom: () => { throw new Error('no network'); }, props: PROPS });
   assert.equal(env.g.zpFileName_(meeting.topic, meeting.start_time), pyName);
   assert.equal(env.g.zpCsv_(rows), pyCsv);
+});
+
+test('prayer gathering duplicate checks use the UTC date in its filename', () => {
+  const meetings = { u1: [
+    { uuid: 'evening', topic: 'Prayer Gathering', start_time: '2026-09-01T02:00:00Z' },
+    { uuid: 'morning', topic: 'Prayer Gathering', start_time: '2026-09-02T14:00:00Z' },
+  ] };
+  const env = makeEnv({
+    zoom: fakeZoom({ meetings, participantsByUuid: { evening: participants(3), morning: participants(3) } }),
+    props: PROPS,
+    folderFiles: ['old name - 2026-09-01.csv'],
+  });
+  const result = env.g.pullZoomReports({ from: '2026-09-01', to: '2026-09-02' });
+  assert.equal(result.existing, 1);
+  assert.equal(result.saved, 1);
+  assert.equal(result.files[0].name, '7-00 AM Prayer Gathering - 2026-09-02.csv');
+});
+
+test('refreshes an expired Zoom token and records a failed user listing', () => {
+  const userUrl = 'https://api.zoom.us/v2/report/users/u1/meetings';
+  const usersUrl = 'https://api.zoom.us/v2/users?status=active&page_size=300';
+  const zoom = fakeZoom({ meetings: {}, participantsByUuid: {}, fail: { [usersUrl]: [401] } });
+  const env = makeEnv({
+    props: PROPS,
+    zoom: (url, opts, response) => url.startsWith(userUrl) ? response(403, {}) : zoom(url, opts, response),
+  });
+  const result = env.g.dailyPull();
+  assert.equal(result.errors, 1);
+  assert.equal(JSON.parse(env.store.LAST_RUN).ok, false);
+  assert.equal(env.calls.fetch.filter(({ url }) => url.startsWith('https://zoom.us/oauth/token')).length, 2);
+});
+
+test('a malformed participant timestamp leaves other reports available', () => {
+  const meetings = { u1: [
+    { uuid: 'malformed', topic: 'Malformed', start_time: '2026-09-01T14:00:00Z' },
+    { uuid: 'available', topic: 'Available', start_time: '2026-09-01T15:00:00Z' },
+  ] };
+  const env = makeEnv({
+    props: PROPS,
+    zoom: fakeZoom({
+      meetings,
+      participantsByUuid: {
+        malformed: participants(3, [{ name: 'Invalid', join_time: 123 }]),
+        available: participants(3),
+      },
+    }),
+  });
+  const result = env.g.pullZoomReports({ from: '2026-09-01', to: '2026-09-01' });
+  assert.equal(result.errors, 1);
+  assert.equal(result.saved, 1);
+  assert.match(result.files[0].name, /^Available/);
 });

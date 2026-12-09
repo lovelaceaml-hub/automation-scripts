@@ -16,7 +16,17 @@ Order of work, each step only if the one before passed:
 Run under ~/Automation/launchers/allow-drive-downloads.py, or the read-back fails with error -11 under launchd.
 Commands: run | archive | dry-run | restore <session id> | index-first <image> <keychain item>
 """
-import hashlib, json, os, re, secrets, shutil, subprocess, sys, time
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import time
 
 HOME = os.path.expanduser("~")
 LOGROOT = HOME + "/.claude/projects"
@@ -57,29 +67,25 @@ def is_log(rel):
     return "memory" not in parts and parts[-1] not in ("MEMORY.md", ".DS_Store")
 
 
-def sha(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def md5(path):
-    h = hashlib.md5()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def file_digest(path, algorithm="sha256"):
+    digest = hashlib.new(algorithm)
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def walk_logs(root=LOGROOT):
-    for d, _, files in os.walk(root):
+    for directory, children, files in os.walk(root):
+        children[:] = [name for name in children if name != "memory"]
         for name in files:
-            full = os.path.join(d, name)
+            full = os.path.join(directory, name)
             rel = os.path.relpath(full, root)
-            if is_log(rel) and not os.path.islink(full):
-                yield rel, full
+            try:
+                if is_log(rel) and stat.S_ISREG(os.lstat(full).st_mode):
+                    yield rel, full
+            except FileNotFoundError:
+                continue
 
 
 def load_manifest():
@@ -94,7 +100,13 @@ def load_manifest():
 
 def scan():
     """Current hash of every log, reusing earlier hashes when size and date are unchanged."""
-    cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
+    try:
+        with open(CACHE, encoding="utf-8") as handle:
+            cache = json.load(handle)
+    except (FileNotFoundError, ValueError):
+        cache = {}
+    if not isinstance(cache, dict):
+        cache = {}
     now = {}
     for rel, full in walk_logs():
         try:
@@ -102,11 +114,11 @@ def scan():
         except OSError:
             continue
         old = cache.get(rel)
-        if old and old[0] == st.st_size and old[1] == st.st_mtime_ns:
+        if isinstance(old, list) and len(old) == 3 and old[:2] == [st.st_size, st.st_mtime_ns]:
             now[rel] = old
         else:
             try:
-                now[rel] = [st.st_size, st.st_mtime_ns, sha(full)]
+                now[rel] = [st.st_size, st.st_mtime_ns, file_digest(full)]
             except OSError:
                 continue
     tmp = CACHE + ".tmp"
@@ -141,7 +153,7 @@ def mount(image, key, point):
 
 
 def unmount(point):
-    subprocess.run(["hdiutil", "detach", "-quiet", point], check=False)
+    subprocess.run(["hdiutil", "detach", "-quiet", point], check=True)
 
 
 def jxa(script, path):
@@ -215,7 +227,7 @@ def send_to_drive(image, name, digest_md5, digest_sha, count):
         raise Stop("the upload did not finish in 3 hours; nothing was moved to the Trash")
     if not evict(target):
         raise Stop("could not remove the local copy to test the upload")
-    back = md5(target)
+    back = file_digest(target, "md5")
     if back != digest_md5:
         raise Stop("the copy downloaded from Drive does not match; nothing was moved to the Trash")
     if not evict(target):
@@ -243,8 +255,8 @@ def archive_new(current):
             dst = os.path.join(stage, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             src = os.path.join(LOGROOT, rel)
-            if subprocess.run(["/bin/cp", "-c", "-p", src, dst], capture_output=True).returncode == 0:
-                rows[rel] = sha(dst)
+            subprocess.run(["/bin/cp", "-c", "-p", src, dst], check=True)
+            rows[rel] = file_digest(dst)
         key = key_new(item)
         image = work + "/" + name
         subprocess.run(["hdiutil", "create", "-quiet", "-encryption", "AES-256", "-stdinpass", "-format", "ULFO",
@@ -253,35 +265,46 @@ def archive_new(current):
         mount(image, key_read(item), point)
         try:
             bad = sum(1 for rel, digest in rows.items() if not os.path.exists(os.path.join(point, rel))
-                      or sha(os.path.join(point, rel)) != digest)
+                      or file_digest(os.path.join(point, rel)) != digest)
         finally:
             unmount(point)
         if bad:
             raise Stop("%d files did not match inside the new archive" % bad)
         say("archive built and opened with the Keychain key: %d files, all match" % len(rows))
-        digest_md5, digest_sha = md5(image), sha(image)
+        digest_md5, digest_sha = file_digest(image, "md5"), file_digest(image)
         send_to_drive(image, name, digest_md5, digest_sha, len(rows))
         with open(MANIFEST, "a") as f:
             for rel, digest in rows.items():
                 f.write("%s\t%s\t%s\n" % (rel, digest, name))
         return len(rows)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if not os.path.ismount(point):
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def raise_walk_error(error):
+    raise error
 
 
 def protected_sessions():
     """Sessions whose logs must stay: running, used in the last 7 days, or from a scheduled task."""
     keep, scheduled = set(), 0
-    cmds = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout
+    cmds = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True, check=True).stdout
     keep.update(UUID.findall(cmds))
     cutoff = (time.time() - IDLE_DAYS * 86400) * 1000
-    for d, _, files in os.walk(APPDATA):
+    try:
+        os.stat(APPDATA)
+    except FileNotFoundError:
+        # CLI-only installs have no desktop session metadata.
+        return keep, scheduled
+    for d, _, files in os.walk(APPDATA, onerror=raise_walk_error):
         for name in files:
             if not (name.startswith("local_") and name.endswith(".json")):
                 continue
             try:
-                rec = json.load(open(os.path.join(d, name)))
-            except (OSError, ValueError):
+                with open(os.path.join(d, name), encoding="utf-8") as handle:
+                    rec = json.load(handle)
+            except FileNotFoundError:
                 continue
             cli = rec.get("cliSessionId")
             if not cli:
@@ -299,7 +322,7 @@ def units():
     """One session is its log file plus its folder of the same name."""
     for project in sorted(os.listdir(LOGROOT)):
         base = os.path.join(LOGROOT, project)
-        if not os.path.isdir(base):
+        if os.path.islink(base) or not os.path.isdir(base):
             continue
         for name in sorted(os.listdir(base)):
             if name.endswith(".jsonl"):
@@ -310,42 +333,67 @@ def units():
                 yield sid, parts
 
 
-def unit_files(parts):
-    out = []
+def unit_files(parts, root):
+    """Return every file in a unit, or None if it contains unarchived content."""
+    files = []
     for part in parts:
-        full = os.path.join(LOGROOT, part)
-        if os.path.isdir(full):
-            for d, _, files in os.walk(full):
-                for name in files:
-                    out.append(os.path.relpath(os.path.join(d, name), LOGROOT))
-        else:
-            out.append(part)
-    return out
+        full = os.path.join(root, part)
+        if os.path.islink(full):
+            return None
+        if not os.path.isdir(full):
+            files.append(part)
+            continue
+        for directory, children, names in os.walk(full, onerror=raise_walk_error):
+            if any(name == "memory" or os.path.islink(os.path.join(directory, name))
+                   for name in children):
+                return None
+            files.extend(os.path.relpath(os.path.join(directory, name), root) for name in names)
+    if any(not is_log(rel) or not stat.S_ISREG(os.lstat(os.path.join(root, rel)).st_mode)
+           for rel in files):
+        return None
+    return files
 
 
 def move_verified(current, dry=False):
     seen = load_manifest()
     keep, scheduled = protected_sessions()
     cutoff = time.time() - IDLE_DAYS * 86400
-    bin_root = os.path.join(TRASH, "session-logs-" + time.strftime("%Y-%m-%d-%H%M"))
+    bin_root = None
     moved = moved_bytes = 0
     stayed = {"running or scheduled or used in 7 days": 0, "changed in 7 days": 0, "not in a verified archive": 0}
     for sid, parts in units():
         if sid in keep:
             stayed["running or scheduled or used in 7 days"] += 1
             continue
-        files = [f for f in unit_files(parts) if is_log(f)]
+        try:
+            files = unit_files(parts, LOGROOT)
+        except FileNotFoundError:
+            files = None
+        if not files:
+            stayed["not in a verified archive"] += 1
+            continue
         newest = 0
         verified = True
         size = 0
         for rel in files:
             full = os.path.join(LOGROOT, rel)
-            st = os.stat(full)
-            newest = max(newest, st.st_mtime)
-            size += st.st_size
-            state = current.get(rel)
-            if not state or state[0] != st.st_size or state[1] != st.st_mtime_ns or state[2] not in seen.get(rel, ()):
+            try:
+                st = os.lstat(full)
+                state = current.get(rel)
+                newest = max(newest, st.st_mtime)
+                size += st.st_size
+                if (not stat.S_ISREG(st.st_mode) or not state
+                        or state[:2] != [st.st_size, st.st_mtime_ns]
+                        or state[2] not in seen.get(rel, ())):
+                    verified = False
+                    break
+                # Cache metadata is useful when scanning. Recheck the actual data before moving it.
+                if file_digest(full) != state[2]:
+                    verified = False
+                    break
+            except FileNotFoundError:
                 verified = False
+                break
         if newest > cutoff:
             stayed["changed in 7 days"] += 1
             continue
@@ -356,13 +404,46 @@ def move_verified(current, dry=False):
             moved += 1
             moved_bytes += size
             continue
-        for part in parts:
-            src = os.path.join(LOGROOT, part)
-            dst = os.path.join(bin_root, part)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.rename(src, dst)
-            with open(MOVELOG, "a") as f:
-                f.write("%s\t%s\t%s\t%s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), sid, src, dst))
+        if bin_root is None:
+            stamp = time.strftime("%Y-%m-%d-%H%M")
+            bin_root = os.path.join(TRASH, f"session-logs-{stamp}-{secrets.token_hex(4)}")
+        moved_parts = []
+        try:
+            for part in parts:
+                src = os.path.join(LOGROOT, part)
+                dst = os.path.join(bin_root, part)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                # Record where the file will go before moving it.
+                with open(MOVELOG, "a", encoding="utf-8") as handle:
+                    handle.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{sid}\t{src}\t{dst}\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.rename(src, dst)
+                moved_parts.append((src, dst))
+            expected = set(files)
+            relocated = unit_files(parts, bin_root)
+            if relocated is None or set(relocated) != expected:
+                raise Stop(f"session {sid} file list changed during the move")
+            for rel in files:
+                destination = os.path.join(bin_root, rel)
+                size_before, mtime_before, digest = current[rel]
+                after = os.lstat(destination)
+                if ((after.st_size, after.st_mtime_ns) != (size_before, mtime_before)
+                        or file_digest(destination) != digest):
+                    raise Stop(f"session {sid} contents changed during the move")
+            active, _ = protected_sessions()
+            if sid in active or any(os.path.lexists(src) for src, _ in moved_parts):
+                raise Stop(f"session {sid} became active during the move")
+            relocated = unit_files(parts, bin_root)
+            if relocated is None or set(relocated) != expected:
+                raise Stop(f"session {sid} file list changed during verification")
+        except Exception as error:
+            if any(os.path.lexists(src) for src, _ in moved_parts):
+                raise Stop(f"{error}; preserved the source and Trash copies under {bin_root}") from error
+            for src, dst in reversed(moved_parts):
+                if not os.path.lexists(src):
+                    os.rename(dst, src)
+            raise
         moved += 1
         moved_bytes += size
     say("%s %d sessions, %.2f GB; stayed: %s; scheduled-task sessions on record: %d" % (
@@ -380,7 +461,7 @@ def index_first(image, item):
     try:
         with open(MANIFEST, "a") as f:
             for rel, full in walk_logs(work):
-                f.write("%s\t%s\t%s\n" % (rel, sha(full), os.path.basename(image)))
+                f.write("%s\t%s\t%s\n" % (rel, file_digest(full), os.path.basename(image)))
                 count += 1
     finally:
         unmount(work)
@@ -391,10 +472,17 @@ def index_first(image, item):
 def restore(sid):
     """Puts one session's log back from the Trash so its chat opens again."""
     back = 0
-    rows = open(MOVELOG).read().splitlines() if os.path.exists(MOVELOG) else []
-    for row in rows:
-        _, rid, src, dst = row.split("\t")
-        if rid == sid and os.path.exists(dst) and not os.path.exists(src):
+    try:
+        with open(MOVELOG, encoding="utf-8") as handle:
+            rows = handle.read().splitlines()
+    except FileNotFoundError:
+        rows = []
+    for row in reversed(rows):
+        fields = row.split("\t")
+        if len(fields) != 4:
+            continue  # An interrupted journal append did not precede a move.
+        _, rid, src, dst = fields
+        if rid == sid and os.path.exists(dst) and not os.path.lexists(src):
             os.makedirs(os.path.dirname(src), exist_ok=True)
             os.rename(dst, src)
             back += 1
@@ -402,20 +490,43 @@ def restore(sid):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command")
+    for command in ("run", "archive", "dry-run"):
+        commands.add_parser(command)
+    commands.add_parser("restore").add_argument("session_id")
+    index = commands.add_parser("index-first")
+    index.add_argument("image")
+    index.add_argument("keychain_item")
+    args = parser.parse_args()
+
     os.makedirs(STATE, mode=0o700, exist_ok=True)
-    os.nice(19)
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
-    if cmd == "index-first":
-        return index_first(sys.argv[2], sys.argv[3])
-    if cmd == "restore":
-        return restore(sys.argv[2])
-    if cmd == "dry-run":
-        return move_verified(scan(), dry=True)
-    if cmd == "archive":
-        return archive_new(scan())
-    if cmd != "run":
-        sys.exit(__doc__)
     try:
+        with open(os.path.join(STATE, "run.lock"), "a", encoding="utf-8") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Stop("another session log archive command is in progress") from None
+            return run_command(args)
+    except Exception as err:
+        msg = str(err).replace(HOME, "~")[:200]
+        say("FAILED: " + msg)
+        if args.command in (None, "run"):
+            heartbeat(False, msg)
+        return 1
+
+
+def run_command(args):
+    os.nice(19)
+    if args.command == "index-first":
+        index_first(args.image, args.keychain_item)
+    elif args.command == "restore":
+        restore(args.session_id)
+    elif args.command == "dry-run":
+        move_verified(scan(), dry=True)
+    elif args.command == "archive":
+        archive_new(scan())
+    else:
         for _ in range(24):
             if os.getloadavg()[0] < LOAD_LIMIT:
                 break
@@ -424,13 +535,9 @@ def main():
             raise Stop("the Mac stayed too busy for 2 hours")
         added = archive_new(scan())
         moved, size, _ = move_verified(scan())
-        heartbeat(True, "archived %d files, moved %d sessions (%.1f GB) to Trash" % (added, moved, size / 2**30))
-    except Exception as err:  # Any failure leaves the logs in place and shows up in Watchman.
-        msg = str(err).replace(HOME, "~")[:200]
-        say("FAILED: " + msg)
-        heartbeat(False, msg)
-        sys.exit(1)
+        heartbeat(True, f"archived {added} files, moved {moved} sessions ({size / 2**30:.1f} GB) to Trash")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

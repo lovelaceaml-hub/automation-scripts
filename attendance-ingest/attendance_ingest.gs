@@ -3,7 +3,7 @@
  * ==========================
  * Container-bound Apps Script for the "2026 Morning Prayer Gathering
  * Attendance" spreadsheet. Every day it reads the participant CSVs that
- * zoom_participant_reports.py drops into the Drive folder "MPG Zoom Reports",
+ * the Zoom pull drops into the Drive folder "MPG Zoom Reports",
  * canonicalizes Zoom display names, and marks a ✓ for each member in the
  * matching month tab / day column — the same thing done by hand until now.
  *
@@ -22,15 +22,13 @@
  */
 
 var CONFIG = {
-  // "MPG Zoom Reports". The folder was recreated in early Aug 2026 and got a
-  // new ID (the old one, 14lOH4cbvN9z2tfALxcLsvJlk7Iy1ZSRi, stopped receiving
-  // files after Jul 31). If the ID ever stops matching again, the script
-  // falls back to the newest folder with this name; see reportsFolder().
+  ATTENDANCE_YEAR: 2026, // default for this workbook; override on a yearly copy
   REPORTS_FOLDER_ID: '1V1vkdJWFI_keONQWGUxsvt-L0nZH2xyq',
   REPORTS_FOLDER_NAME: 'MPG Zoom Reports',
   FILE_PATTERN: /^7-00 AM Prayer Gathering - (\d{4})-(\d{2})-(\d{2})\.csv$/,
   MIN_MINUTES: 5,          // total minutes in the meeting to count as attended
   LOOKBACK_DAYS: 14,       // how far back to look for unprocessed CSVs
+  HEADER_SEARCH_ROWS: 10,
   CHECK_MARK: '✓',
   MONTH_TABS: ['January','February','March','April','May','June',
                'July','August','September','October','November','December'],
@@ -67,11 +65,34 @@ function setup() {
 
 /** Main entry point — also safe to run by hand any time. */
 function ingestRecentReports(lookbackDays) {
+  // Serialize trigger and manual runs so a report is applied and logged once.
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(30000);
+  try {
+    processReports_(lookbackDays);
+  } finally {
+    try {
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
+    }
+  }
+}
+
+function processReports_(lookbackDays) {
   var days = (typeof lookbackDays === 'number') ? lookbackDays : CONFIG.LOOKBACK_DAYS;
+  if (!Number.isInteger(days) || days < 0) throw new Error('lookbackDays must be a non-negative integer');
+  var props = PropertiesService.getScriptProperties();
+  var year = Number(props.getProperty('ATTENDANCE_YEAR') || CONFIG.ATTENDANCE_YEAR);
+  if (!Number.isInteger(year) || year < 1000 || year > 9999) throw new Error('ATTENDANCE_YEAR must be a four-digit year');
   var ss = SpreadsheetApp.getActive();
   var nameMap = loadNameMap(ss);
   var processed = loadProcessedSet(ss);
-  var cutoff = new Date(Date.now() - days * 86400000);
+  var review = loadReviewRows_(ss);
+  var today = new Date();
+  today.setHours(0, 0, 0, 0);
+  var cutoff = new Date(today);
+  cutoff.setDate(today.getDate() - days);
 
   var folder = reportsFolder();
   var files = folder.getFiles();
@@ -79,21 +100,26 @@ function ingestRecentReports(lookbackDays) {
   while (files.hasNext()) {
     var f = files.next();
     var m = CONFIG.FILE_PATTERN.exec(f.getName());
-    if (!m) continue;                                  // ignore DONE_*, templates, etc.
-    if (processed[f.getName()]) continue;              // already ingested
-    var meetingDate = new Date(+m[1], +m[2] - 1, +m[3]);
-    if (meetingDate < cutoff) continue;
+    if (!m || Number(m[1]) !== year) continue;
+    var month = Number(m[2]) - 1;
+    var day = Number(m[3]);
+    var meetingDate = new Date(year, month, day);
+    if (meetingDate.getMonth() !== month || meetingDate.getDate() !== day) continue;
+    if (meetingDate < cutoff || meetingDate > today) continue;
     todo.push({ file: f, date: meetingDate });
   }
   todo.sort(function (a, b) { return a.date - b.date; });
 
   todo.forEach(function (item) {
-    var result = ingestOneCsv(ss, item.file, item.date, nameMap);
+    var fileName = item.file.getName();
+    if (processed.has(fileName)) return;
+    var result = ingestOneCsv(ss, item.file, item.date, nameMap, review);
     // Only mark a file processed (log it) when the grid was actually found.
     // A transient error — month tab not created yet, grid not located — is
     // left UNlogged so it retries next run instead of being silently lost.
     if (result.note === '') {
-      appendLog(ss, item.file.getName(), item.date, result);
+      appendLog(ss, fileName, item.date, result);
+      processed.add(fileName);
     } else {
       Logger.log('attendance: deferring ' + item.file.getName() + ' — ' + result.note + ' (will retry)');
     }
@@ -115,6 +141,12 @@ function reportsFolder() {
     }
     return false;
   }
+  var id = PropertiesService.getScriptProperties().getProperty('REPORTS_FOLDER_ID');
+  if (id) {
+    var configured = DriveApp.getFolderById(id);
+    if (configured.isTrashed()) throw new Error('attendance: configured reports folder is in the Trash');
+    return configured;
+  }
   try {
     var byId = DriveApp.getFolderById(CONFIG.REPORTS_FOLDER_ID);
     if (!byId.isTrashed() && hasReports(byId)) return byId;
@@ -132,7 +164,7 @@ function reportsFolder() {
 }
 
 /** Parse one CSV and mark attendance. Returns counts for the log. */
-function ingestOneCsv(ss, file, meetingDate, nameMap) {
+function ingestOneCsv(ss, file, meetingDate, nameMap, reviewRows) {
   var rows = Utilities.parseCsv(file.getBlob().getDataAsString('UTF-8'));
   if (!rows.length) return { matched: 0, marked: 0, review: 0, note: 'empty file' };
 
@@ -143,7 +175,7 @@ function ingestOneCsv(ss, file, meetingDate, nameMap) {
   if (iName < 0) return { matched: 0, marked: 0, review: 0, note: 'no Name column' };
 
   // Sum minutes per raw name — people who drop and rejoin appear on several rows.
-  var minutes = {};
+  var minutes = Object.create(null);
   rows.slice(1).forEach(function (r) {
     var raw = String(r[iName] || '').trim();
     if (!raw) return;
@@ -164,30 +196,41 @@ function ingestOneCsv(ss, file, meetingDate, nameMap) {
     if (row) {
       matched++;
       var cell = tab.getRange(row, grid.dayCol);
-      if (String(cell.getValue()) === '') { cell.setValue(CONFIG.CHECK_MARK); marked++; }
+      if (String(cell.getValue()) === '' && !cell.getFormula()) { cell.setValue(CONFIG.CHECK_MARK); marked++; }
     } else {
-      review += addReviewRow(ss, meetingDate, raw, minutes[raw]) ? 1 : 0;
+      review += addReviewRow(ss, reviewRows, meetingDate, raw, minutes[raw]) ? 1 : 0;
     }
   });
   return { matched: matched, marked: marked, review: review, note: '' };
 }
 
-/** Find the header row ("Member" in col A), the day column, and name->row map. */
-function locateGrid(tab, dayOfMonth) {
+/** Read the shared grid layout used by the ingest and repair scripts. */
+function readAttendanceGrid_(tab) {
   var values = tab.getDataRange().getValues();
   var headerRow = -1;
-  for (var r = 0; r < Math.min(values.length, 10); r++) {
+  for (var r = 0; r < Math.min(values.length, CONFIG.HEADER_SEARCH_ROWS); r++) {
     if (String(values[r][0]).trim() === 'Member') { headerRow = r; break; }
   }
   if (headerRow < 0) return null;
 
-  var dayCol = -1;
+  var dayCols = new Map();
   for (var c = 1; c < values[headerRow].length; c++) {
-    if (Number(values[headerRow][c]) === dayOfMonth) { dayCol = c + 1; break; } // 1-indexed
+    var label = String(values[headerRow][c]).trim();
+    var day = Number(label);
+    if (/^\d{1,2}$/.test(label) && day >= 1 && day <= 31 && !dayCols.has(day)) {
+      dayCols.set(day, c);
+    }
   }
-  if (dayCol < 0) return null;
+  return { values: values, headerRow: headerRow, dayCols: dayCols };
+}
 
-  var rowByName = {};
+/** Find the day column and the name-to-row map. */
+function locateGrid(tab, dayOfMonth) {
+  var grid = readAttendanceGrid_(tab);
+  if (!grid || !grid.dayCols.has(dayOfMonth)) return null;
+  var values = grid.values;
+  var headerRow = grid.headerRow;
+  var rowByName = Object.create(null);
   for (var r2 = headerRow + 1; r2 < values.length; r2++) {
     var name = String(values[r2][0]).trim();
     // skip section rows like "Team 1  •  9 members" and blanks
@@ -195,7 +238,7 @@ function locateGrid(tab, dayOfMonth) {
       rowByName[name] = r2 + 1; // 1-indexed sheet row
     }
   }
-  return { rowByName: rowByName, dayCol: dayCol };
+  return { rowByName: rowByName, dayCol: grid.dayCols.get(dayOfMonth) + 1 };
 }
 
 /** Normalize a Zoom display name, then apply the Name Map tab. */
@@ -203,8 +246,8 @@ function canonicalize(raw, nameMap) {
   if (nameMap[raw]) return nameMap[raw];
   var n = raw
     .replace(/\(.*?\)/g, ' ')          // "(Las Vegas)"
+    .replace(/^Las Vegas\s*\|\s*/i, '') // "Las Vegas | ..."
     .replace(/\|.*$/, ' ')             // "... | Las Vegas"
-    .replace(/^.*?\|/, ' ')            // "Las Vegas | ..."
     .replace(/^[BSDEM]\.\s*/, '')      // "B. " / "S. " title prefixes
     .replace(/\s+/g, ' ').trim();
   return nameMap[n] || n || null;
@@ -221,7 +264,7 @@ function loadNameMap(ss) {
     tab.getRange(1, 1, seed.length, 2).setValues(seed);
     tab.getRange(1, 1, 1, 2).setFontWeight('bold');
   }
-  var map = {};
+  var map = Object.create(null);
   tab.getDataRange().getValues().slice(1).forEach(function (r) {
     var from = String(r[0]).trim(), to = String(r[1]).trim();
     if (from && to) map[from] = to;
@@ -229,31 +272,48 @@ function loadNameMap(ss) {
   return map;
 }
 
-/** Append to Needs Review unless that (date, name) is already there. */
-function addReviewRow(ss, meetingDate, raw, mins) {
+function reviewKey_(date, name) {
+  var day = date instanceof Date
+    ? Utilities.formatDate(date, Session.getScriptTimeZone(), 'yyyy-MM-dd')
+    : String(date);
+  return JSON.stringify([day, String(name)]);
+}
+
+function loadReviewRows_(ss) {
   var tab = ss.getSheetByName(CONFIG.TAB_REVIEW);
-  if (!tab) {
-    tab = ss.insertSheet(CONFIG.TAB_REVIEW);
-    tab.getRange(1, 1, 1, 4)
+  var rows = new Set();
+  if (tab) {
+    tab.getDataRange().getValues().slice(1).forEach(function (r) {
+      rows.add(reviewKey_(r[0], r[1]));
+    });
+  }
+  return { tab: tab, rows: rows };
+}
+
+/** Append to Needs Review unless that (date, name) is already there. */
+function addReviewRow(ss, review, meetingDate, raw, mins) {
+  var key = reviewKey_(meetingDate, raw);
+  if (review.rows.has(key)) return false;
+  if (!review.tab) {
+    review.tab = ss.insertSheet(CONFIG.TAB_REVIEW);
+    review.tab.getRange(1, 1, 1, 4)
       .setValues([['Date', 'Zoom Name', 'Minutes', 'How to fix']])
       .setFontWeight('bold');
   }
   var dateStr = Utilities.formatDate(meetingDate, Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  var existing = tab.getDataRange().getValues();
-  for (var r = 1; r < existing.length; r++) {
-    if (String(existing[r][0]) === dateStr && String(existing[r][1]) === raw) return false;
-  }
-  tab.appendRow([dateStr, raw, mins,
-    'Add a "Name Map" row for this Zoom name, then delete this line and re-run ingestRecentReports']);
+  var literalName = /^[=']/.test(raw) ? "'" + raw : raw; // keep Zoom names as text
+  review.tab.appendRow([dateStr, literalName, mins,
+    'Update Name Map, remove the matching Ingest Log row, rerun ingest, then clear this review line.']);
+  review.rows.add(key);
   return true;
 }
 
 function loadProcessedSet(ss) {
   var tab = ss.getSheetByName(CONFIG.TAB_LOG);
-  var set = {};
+  var set = new Set();
   if (tab) {
     tab.getDataRange().getValues().slice(1).forEach(function (r) {
-      if (r[0]) set[String(r[0])] = true;
+      if (r[0]) set.add(String(r[0]));
     });
   }
   return set;

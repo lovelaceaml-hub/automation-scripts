@@ -16,6 +16,9 @@ import sys
 if len(sys.argv) < 2:
     sys.exit(__doc__)
 
+if sys.platform != "darwin":
+    sys.exit("Drive download policy is available only on macOS.")
+
 IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES = 3
 IOPOL_SCOPE_PROCESS = 0
 IOPOL_MATERIALIZE_DATALESS_FILES_ON = 2
