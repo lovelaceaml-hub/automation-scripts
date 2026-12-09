@@ -1,2 +1,2 @@
 #!/bin/bash
-exec /bin/bash "/Users/anthony/Projects/my-memo-automation/companion/run.sh" "$@"
+exec /bin/bash "$HOME/Projects/my-memo-automation/companion/run.sh" "$@"

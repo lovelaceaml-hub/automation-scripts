@@ -1,2 +1,2 @@
 #!/bin/bash
-exec /bin/bash "/Users/anthony/tools/church-announcements/run-organizer.sh" "$@"
+exec /bin/bash "$HOME/tools/church-announcements/run-organizer.sh" "$@"

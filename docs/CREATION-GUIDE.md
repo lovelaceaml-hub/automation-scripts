@@ -6,28 +6,29 @@ This document explains the technical architecture, file locations, and implement
 
 ## 1. Technical Architecture
 
-The Zoom attendance ingestion pipeline is split into two components:
-1. **Local Python Script** (`zoom_participant_reports.py`): Fetches reports from the Zoom API and saves them to a Google Drive folder.
-2. **Google Apps Script** (`attendance_ingest.gs`): Runs in the cloud daily, reads files from the Google Drive folder, normalizes participant names, and writes checkmarks to the Google Spreadsheet.
+The [Zoom pull](../attendance-ingest/zoom-pull/README.md) writes participant
+reports to Drive. The Mac fallback (`zoom_participant_reports.py`) can write
+the same reports for recovery. The [attendance ingest](../attendance-ingest/README.md)
+reads the original gathering’s folder and writes checkmarks to the sheet.
 
 ```mermaid
-graph TD
-    ZoomAPI[Zoom API] -->|1. Fetch Meetings & Participants| PyScript[zoom_participant_reports.py]
-    PyScript -->|2. Write CSVs| GDrive[Google Drive Folder]
-    GDrive -->|3. Read CSVs| AppsScript[Google Apps Script]
-    AppsScript -->|4. Mark Attendance ✓| GSheet[Google Sheet]
+flowchart TD
+    Zoom[Zoom] --> Pull[Apps Script Zoom pull or Mac fallback]
+    Pull --> Drive[Google Drive report CSVs]
+    Drive --> Ingest[Attendance ingest]
+    Ingest --> Sheet[Attendance workbook]
 ```
 
 ---
 
 ## 2. File Locations
 
-- **Python Script Location**: `/Users/anthony/Automation/zoom_participant_reports.py` (Tracked in Git repository `lovelaceaml-hub/automation-scripts`)
-- **Symlink Location**: `/Users/anthony/Documents/zoom_participant_reports.py` (Points to the Automation folder to keep paths backward-compatible)
-- **LaunchAgent Plist**: `/Users/anthony/Library/LaunchAgents/com.anthony.zoom-reports.plist`
-- **Output Directories**: `My Drive/Automation/Zoom Reports/` (`MPG Zoom Reports`, `New WM Prayer Gathering Reports`, `Other Meetings`) under `/Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/`
-- **Run Log Location**: `/Users/anthony/Library/Logs/zoom_reports.log`
-- **Heartbeat Log Location**: `/Users/anthony/Automation/heartbeats.jsonl`
+- **Python Script Location**: `~/Automation/zoom_participant_reports.py` (Tracked in Git repository `lovelaceaml-hub/automation-scripts`)
+- **Symlink Location**: `~/Documents/zoom_participant_reports.py` (Points to the Automation folder to keep paths backward-compatible)
+- **LaunchAgent Plist**: `~/Library/LaunchAgents/com.anthony.zoom-reports.plist`
+- **Output Directories**: `My Drive/Automation/Zoom Reports/` (`MPG Zoom Reports`, `New WM Prayer Gathering Reports`, `Other Meetings`) under `~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/`
+- **Run Log Location**: `~/Library/Logs/zoom_reports.log`
+- **Heartbeat Log Location**: `~/Automation/heartbeats.jsonl`
 
 ---
 
@@ -38,7 +39,7 @@ Initially, the script only pulled reports for "today". If the Mac was asleep or 
 To resolve this, the default behavior was changed to search Zoom meetings for the last **14 days**. For each meeting found, it checks if a corresponding report already exists in Drive. If missing, it downloads it. This means the script automatically backfills any missed meetings the next time it runs successfully.
 
 ### Duplicate Prevention
-Instead of exact file-path matching, duplicate checking for the two prayer-gathering folders is done using a date-suffix check (`*YYYY-MM-DD.csv`). This prevents duplicate downloads when files have been renamed (such as having a `DONE_` prefix appended by older workflows).
+The pull looks for the expected file and the `DONE_` form. For prayer-gathering folders it also detects older names ending in the report’s UTC date.
 
 ### Meeting Filtering
 Every meeting in the date range is considered (updated 2026-10-30). Each report goes to one of three Drive folders under `My Drive/Automation/Zoom Reports/`:

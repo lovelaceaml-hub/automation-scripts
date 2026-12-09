@@ -8,12 +8,12 @@ Prayer Gathering** into **MPG Zoom Reports**, the new Work Mission gathering int
 override the built-in folder ids). It replaces the Mac job `~/Automation/zoom_participant_reports.py`
 (LaunchAgent `com.anthony.zoom-reports`), so the Mac no longer has to be awake
 at 9 AM. The attendance sheet's own script (`../attendance_ingest.gs`) keeps
-reading the folder exactly as before.
+reading the original gathering’s folder.
 
 The CSVs are byte-identical to the Python script's: same file name (UTC date
 of the meeting start), same columns, same Pacific times, same rounding, same
-skip rules (an existing file, a `DONE_` file or any file for that Pacific date;
-fewer than 3 different people). The UTC-date name and the Pacific-date
+skip rules (an existing file, a `DONE_` file or any file for that UTC date;
+fewer than 3 different people). The UTC-date name and the UTC-date
 fallback apply to the two prayer-gathering folders; "Other Meetings" files are
 named with the Pacific date and time and only skip an exact-name match.
 `test/zoom_pull.test.js` proves it by running
@@ -24,7 +24,7 @@ both on the same input.
 Script Properties in a script bound to a spreadsheet can be read by anyone who
 can edit that spreadsheet. The Zoom Server-to-Server secret can read every
 meeting report in the Zoom account, so it lives in this standalone project that
-only Anthony owns. The bound ingest script is not changed.
+only Anthony owns.
 
 ## Files
 
@@ -32,7 +32,7 @@ only Anthony owns. The bound ingest script is not changed.
 |---|---|
 | `zoom_pull.gs` | The whole script. Paste it into the project's `Code.gs`. |
 | `appsscript.json` | Manifest: Pacific time zone, V8, three scopes (Drive, external requests, triggers). |
-| `test/zoom_pull.test.js` | Offline tests with faked Google and Zoom services, plus the Python parity check. Run `PYTHON=<python with requests> node --test attendance-ingest/zoom-pull/test/*.test.js`. |
+| `test/zoom_pull.test.js` | Offline tests with faked Google and Zoom services, plus the Python parity check. Run `make check` with the [test dependencies installed](../../README.md#local-checks). |
 
 ## Setup (about 15 minutes, once)
 
@@ -85,12 +85,9 @@ The gathering is paused, so compare on past meetings instead of live ones:
    pull at 9:59 never races an ingest at 10:00 (in that project, run `setup()`
    after changing its `atHour(10)` to `atHour(11)`). Not required: the ingest's
    14-day lookback catches a late file the next day.
-3. For the first five meetings after the gathering resumes, let the Mac job run
-   too. Both skip a date that already has a file, so the second writer does
-   nothing; the ingest only reads files named exactly
-   `7-00 AM Prayer Gathering - YYYY-MM-DD.csv`, so a rare race copy
-   `... (1).csv` is ignored.
-4. Then turn the Mac job off (see the cutover steps in the lane's MAC-STEPS).
+3. Review the results of the test-folder comparison, then use the Apps Script
+   trigger as the scheduled writer and stop the Mac LaunchAgent. Keep the Mac
+   script available for rollback.
 
 ## Every day
 

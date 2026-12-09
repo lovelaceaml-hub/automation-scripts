@@ -21,7 +21,7 @@
  *   times      Pacific, MM/dd/yyyy h:mm:ss AM
  *   duration   whole minutes, rounded half to even like Python's round()
  *   skips      a meeting whose file or DONE_ file already exists (for the two
- *              prayer gatherings, any "*<Pacific date>.csv" in its folder), and
+ *              prayer gatherings, any "*<UTC date>.csv" in its folder), and
  *              meetings with fewer than 3 different people
  *
  * Why standalone: Script Properties of a container-bound script are readable
@@ -104,13 +104,16 @@ function zpFetch_(url, options) {
   options = options || {};
   options.muteHttpExceptions = true;
   for (var attempt = 0; ; attempt++) {
+    options.followRedirects = false;
     var response = UrlFetchApp.fetch(url, options);
     var code = response.getResponseCode();
     if (code >= 200 && code < 300) return response;
     var retryable = code === 429 || code >= 500;
     if (!retryable || attempt >= ZP.MAX_RETRIES) {
       var where = url.split('?')[0];
-      throw new Error('Zoom HTTP ' + code + ' for ' + where);
+      var error = new Error('Zoom HTTP ' + code + ' for ' + where);
+      error.status = code;
+      throw error;
     }
     var headers = response.getHeaders ? response.getHeaders() : {};
     var wait = Number(headers['Retry-After'] || headers['retry-after']) || Math.pow(2, attempt + 1);
@@ -122,25 +125,33 @@ function zpFetch_(url, options) {
 function zoomGetAll_(path, params, listKey) {
   var headers = { Authorization: 'Bearer ' + zoomToken_() };
   var results = [];
-  var query = {};
-  for (var k in params) query[k] = params[k];
+  var query = Object.assign({}, params);
+  var seenTokens = new Set();
   while (true) {
     var qs = Object.keys(query).map(function (key) {
       return encodeURIComponent(key) + '=' + encodeURIComponent(query[key]);
     }).join('&');
-    var data = JSON.parse(zpFetch_(ZP.API + path + (qs ? '?' + qs : ''), { headers: headers }).getContentText());
+    var url = ZP.API + path + (qs ? '?' + qs : '');
+    var response;
+    try {
+      response = zpFetch_(url, { headers: headers });
+    } catch (error) {
+      if (error.status !== 401) throw error;
+      CacheService.getScriptCache().remove('zoomToken');
+      headers = { Authorization: 'Bearer ' + zoomToken_() };
+      response = zpFetch_(url, { headers: headers });
+    }
+    var data = JSON.parse(response.getContentText());
     var list = data[listKey] || [];
     for (var i = 0; i < list.length; i++) results.push(list[i]);
     if (!data.next_page_token) return results;
+    if (seenTokens.has(data.next_page_token)) throw new Error('Zoom returned a repeated pagination token');
+    seenTokens.add(data.next_page_token);
     query.next_page_token = data.next_page_token;
   }
 }
 
 /* --------------------------------------------------------------- formats */
-
-function zpPacificDate_(iso) {
-  return Utilities.formatDate(new Date(iso), ZP.TZ, 'yyyy-MM-dd');
-}
 
 function zpUtcDate_(iso) {
   return Utilities.formatDate(new Date(iso), 'UTC', 'yyyy-MM-dd');
@@ -149,7 +160,7 @@ function zpUtcDate_(iso) {
 /** Same as the Python clean_topic(): / : * ? " < > | \ become -, 80 chars. */
 function zpCleanTopic_(topic) {
   var safe = String(topic || 'Untitled Meeting').replace(/[\/:*?"<>|\\]/g, '-').trim();
-  return safe.replace(/\s+/g, ' ').substring(0, 80);
+  return Array.from(safe.replace(/\s+/g, ' ')).slice(0, 80).join('');
 }
 
 /** Same as the Python safe_filename(): UTC date, sanitized topic, 80 chars. */
@@ -184,17 +195,19 @@ function zpReportName_(meeting) {
 
 /** Different people, not rows, like the Python count_people(). */
 function zpCountPeople_(participants) {
-  var keys = {};
+  var keys = new Set();
   participants.forEach(function (p) {
     var key = String(p.name || p.user_email || p.id || '').trim().toLowerCase();
-    if (key) keys[key] = true;
+    if (key) keys.add(key);
   });
-  return Object.keys(keys).length;
+  return keys.size;
 }
 
 function zpTime_(iso) {
   if (!iso) return '';
-  return Utilities.formatDate(new Date(iso), ZP.TZ, 'MM/dd/yyyy h:mm:ss a');
+  var date = new Date(iso);
+  if (typeof iso !== 'string' || isNaN(date.getTime())) throw new Error('Invalid Zoom participant timestamp');
+  return Utilities.formatDate(date, ZP.TZ, 'MM/dd/yyyy h:mm:ss a');
 }
 
 /** Python's str(round(int(seconds) / 60)): half to even, '' for 0 or missing. */
@@ -260,42 +273,67 @@ function zpChunks_(from, to) {
  * parity backfill), dryRun (write nothing; returns the files it would write)}.
  */
 function pullZoomReports(opts) {
-  opts = opts || {};
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    return pullZoomReports_(opts || {});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function pullZoomReports_(opts) {
   var started = new Date();
   var today = Utilities.formatDate(started, ZP.TZ, 'yyyy-MM-dd');
   var from = opts.from || zpAddDays_(today, -ZP.LOOKBACK_DAYS);
   var to = opts.to || today;
+  function validDate(value) {
+    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && zpAddDays_(value, 0) === value;
+  }
+  if (!validDate(from) || !validDate(to) || from > to) {
+    throw new Error('Expected a valid date range in yyyy-MM-dd order');
+  }
   zpLog_('range ' + from + ' to ' + to + (opts.dryRun ? ' (dry run)' : ''));
 
-  // One folder and one list of existing file names per kind, loaded on first use.
-  var targets = {};
+  // Backfills may send multiple meeting kinds into one folder.
+  var targets = new Map();
   function target(kind) {
-    if (targets[kind]) return targets[kind];
-    var folder = DriveApp.getFolderById(opts.folderId || zpFolderId_(kind));
-    var existing = {};
-    var files = folder.searchFiles('trashed = false');
-    while (files.hasNext()) existing[files.next().getName()] = true;
-    targets[kind] = { folder: folder, existing: existing };
-    return targets[kind];
+    var id = opts.folderId || zpFolderId_(kind);
+    if (!targets.has(id)) {
+      var folder = DriveApp.getFolderById(id);
+      var cached = { folder: folder, names: new Set(), prayerDays: new Set() };
+      var files = folder.searchFiles('trashed = false');
+      while (files.hasNext()) {
+        var name = files.next().getName();
+        cached.names.add(name);
+        var date = /(\d{4}-\d{2}-\d{2})\.csv$/.exec(name);
+        if (date) cached.prayerDays.add(date[1]);
+      }
+      targets.set(id, cached);
+    }
+    return targets.get(id);
   }
 
   var users = zoomGetAll_('/users', { status: 'active', page_size: ZP.PAGE_SIZE }, 'users');
-  var seen = {};
+  var seen = new Set();
   var meetings = [];
+  var errors = 0;
   zpChunks_(from, to).forEach(function (range) {
     users.forEach(function (user) {
       var uid = user.id || user.email;
+      if (!uid) { errors++; return; }
       var list;
       try {
         list = zoomGetAll_('/report/users/' + encodeURIComponent(uid) + '/meetings',
           { from: range[0], to: range[1], page_size: ZP.PAGE_SIZE, type: 'past' }, 'meetings');
       } catch (e) {
+        if (e.status !== 404) errors++;
         zpLog_('skipping one user: ' + e.message);
         return;
       }
       list.forEach(function (m) {
-        if (m.uuid && !seen[m.uuid]) {
-          seen[m.uuid] = true;
+        if (m.uuid && !seen.has(m.uuid)) {
+          seen.add(m.uuid);
           meetings.push(m);
         }
       });
@@ -306,37 +344,47 @@ function pullZoomReports(opts) {
     return x < y ? -1 : x > y ? 1 : 0;
   });
 
-  var result = { from: from, to: to, matched: meetings.length, saved: 0, existing: 0, low: 0, errors: 0, files: [] };
+  var result = { from: from, to: to, matched: meetings.length, saved: 0, existing: 0, low: 0, errors: errors, files: [] };
   meetings.forEach(function (m) {
+    if (typeof m.start_time !== 'string' || isNaN(new Date(m.start_time).getTime())) {
+      result.errors++;
+      zpLog_('skipping a meeting with an invalid start time');
+      return;
+    }
     var kind = zpKind_(m);
     var t = target(kind);
-    var existing = t.existing;
     var name = zpReportName_(m);
-    var pacific = zpPacificDate_(m.start_time);
-    var already = existing[name] || existing['DONE_' + name] || (kind !== 'other' &&
-      Object.keys(existing).some(function (n) { return n.slice(-(pacific.length + 4)) === pacific + '.csv'; }));
+    var utcDay = zpUtcDate_(m.start_time);
+    var already = t.names.has(name) || t.names.has('DONE_' + name) ||
+      (!opts.folderId && kind !== 'other' && t.prayerDays.has(utcDay));
     if (already) { result.existing++; return; }
-    var uuid = String(m.uuid);
-    if (uuid.indexOf('/') !== -1 || uuid.indexOf('//') === 0) {
-      uuid = encodeURIComponent(encodeURIComponent(uuid));
-    }
+    var uuid = encodeURIComponent(m.uuid);
+    if (String(m.uuid).indexOf('/') !== -1) uuid = encodeURIComponent(uuid);
     var participants;
     try {
       participants = zoomGetAll_('/report/meetings/' + uuid + '/participants', { page_size: ZP.PAGE_SIZE }, 'participants');
     } catch (e) {
       result.errors++;
-      zpLog_('could not fetch participants for ' + pacific + ': ' + e.message);
+      zpLog_('could not fetch participants for ' + utcDay + ': ' + e.message);
       return;
     }
     if (zpCountPeople_(participants) < ZP.MIN_PEOPLE) { result.low++; return; }
-    var csv = zpCsv_(participants);
+    var csv;
+    try {
+      csv = zpCsv_(participants);
+    } catch (e) {
+      result.errors++;
+      zpLog_('could not format participants for ' + utcDay + ': ' + e.message);
+      return;
+    }
     if (opts.dryRun) {
       result.files.push({ name: name, kind: kind, rows: participants.length, csv: csv });
     } else {
       t.folder.createFile(name, csv, MimeType.CSV);
-      existing[name] = true;
       result.files.push({ name: name, kind: kind, rows: participants.length });
     }
+    t.names.add(name);
+    if (kind !== 'other') t.prayerDays.add(utcDay);
     result.saved++;
     zpLog_((opts.dryRun ? 'would write ' : 'wrote ') + name + ' (' + participants.length + ' rows)');
   });
@@ -353,7 +401,7 @@ function dailyPull() {
   zpBeat_('start', '', null);
   try {
     var r = pullZoomReports({});
-    var detail = r.saved + ' files saved, ' + r.existing + ' existing skipped';
+    var detail = r.saved + ' files saved, ' + r.existing + ' existing skipped, ' + r.errors + ' errors';
     zpProps_().setProperty('LAST_RUN', JSON.stringify({ at: started.toISOString(), ok: r.errors === 0, detail: detail }));
     zpBeat_(r.errors ? 'warn' : 'ok', detail, (new Date() - started) / 1000);
     return r;
@@ -430,8 +478,10 @@ function zpBeat_(status, detail, durationS) {
   if (detail) body.detail = detail;
   if (durationS !== null && durationS !== undefined) body.duration_s = Math.round(durationS * 10) / 10;
   try {
-    UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json',
-      headers: { 'X-Ops-Token': token }, payload: JSON.stringify(body), muteHttpExceptions: true });
+    var response = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json',
+      headers: { 'X-Ops-Token': token }, payload: JSON.stringify(body), muteHttpExceptions: true, followRedirects: false });
+    var code = response.getResponseCode();
+    if (code < 200 || code >= 300) zpLog_('ops beat failed: HTTP ' + code);
   } catch (e) {
     zpLog_('ops beat failed: ' + e.message);
   }

@@ -1,2 +1,2 @@
 #!/bin/bash
-exec /bin/bash "/Users/anthony/.claude/scripts/run-monthly-audit.sh" "$@"
+exec /bin/bash "$HOME/.claude/scripts/run-monthly-audit.sh" "$@"

@@ -25,7 +25,6 @@
 
 var REPAIR = {
   MEETINGS_PATTERN: /^\s*\/\s*(\d+)\s*meetings?\s*$/i,
-  HEADER_SEARCH_ROWS: 10,   // same ceiling locateGrid() uses
   MAX_PREAMBLE_ROWS: 8      // how far above the header to look for the sub-header
 };
 
@@ -54,10 +53,10 @@ function runRepair_(dryRun) {
     var tab = ss.getSheetByName(monthName);
     if (!tab) { log.push(monthName + ': no tab — skipped'); skipped++; return; }
 
-    var grid = readGrid_(tab);
+    var grid = readAttendanceGrid_(tab);
     if (!grid) {
       log.push(monthName + ': could not find a "Member" header row in the first ' +
-               REPAIR.HEADER_SEARCH_ROWS + ' rows — skipped (the ingest would skip it too)');
+               CONFIG.HEADER_SEARCH_ROWS + ' rows — skipped (the ingest would skip it too)');
       skipped++;
       return;
     }
@@ -100,30 +99,6 @@ function runRepair_(dryRun) {
   return text;
 }
 
-/** Grab the whole tab once, plus where the header and day columns are. */
-function readGrid_(tab) {
-  var values = tab.getDataRange().getValues();
-  var headerRow = -1;
-  for (var r = 0; r < Math.min(values.length, REPAIR.HEADER_SEARCH_ROWS); r++) {
-    if (String(values[r][0]).trim() === 'Member') { headerRow = r; break; }
-  }
-  if (headerRow < 0) return null;
-
-  // Day columns are the bare integers 1..31 in the header row. Both the
-  // Jan-Mar layout (Member|Total|%|1..N) and the Apr-Dec one
-  // (Member|Team|1..N|Total|%) are handled, because we look at the values
-  // rather than assuming a position.
-  var dayCols = [];
-  for (var c = 1; c < values[headerRow].length; c++) {
-    var raw = String(values[headerRow][c]).trim();
-    var n = Number(raw);
-    if (raw !== '' && String(parseInt(raw, 10)) === raw && n >= 1 && n <= 31) {
-      dayCols.push(c);
-    }
-  }
-  return { values: values, headerRow: headerRow, dayCols: dayCols };
-}
-
 /**
  * How many gatherings actually happened: day columns holding at least one
  * checkmark. Derived from the sheet's own data, so it cannot drift from it.
@@ -133,7 +108,7 @@ function countMeetingsHeld_(grid) {
   grid.dayCols.forEach(function (c) {
     for (var r = grid.headerRow + 1; r < grid.values.length; r++) {
       var v = String(grid.values[r][c]).trim();
-      if (v === CONFIG.CHECK_MARK || v === '✓' || v === 'x' || v === 'X') { held++; return; }
+      if (v === CONFIG.CHECK_MARK || v.toLowerCase() === 'x') { held++; return; }
     }
   });
   return held;

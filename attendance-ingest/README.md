@@ -43,11 +43,16 @@ retrying tomorrow if a day is ever missed — the 14-day lookback catches up).
   seeded with every variant seen in the 2026 CSV history
   (`D. Aaron` → Aaron Dixon, `Angelique Ramsey` → Angel Ramsey, …).
 - Unrecognized names (guests, `Zoom user`, `Chad Thomas`, `Simon Kwak`) land
-  in the **Needs Review** tab instead of failing silently. To fix one: add a
-  Name Map row, delete the review line, and run `ingestRecentReports` again.
-- The **Ingest Log** tab records every processed file — a file is never
-  ingested twice, and re-running never double-marks (✓ is only written into
-  empty cells).
+  in the **Needs Review** tab. To fix one, add a Name Map row, remove the
+  matching filename's row from **Ingest Log**, then run `ingestRecentReports`
+  again. Use `catchUpMissedReports` for a report up to 75 days old. Confirm the
+  attendance mark before clearing the review row.
+- The **Ingest Log** skips processed files on later runs. Reprocessing only
+  writes ✓ into empty cells without formulas.
+
+The month tabs belong to one workbook year. On a yearly workbook copy, set the
+`ATTENDANCE_YEAR` Script Property to the copy's year. The default is 2026.
+Set `REPORTS_FOLDER_ID` when supplying a different Drive folder.
 
 ## Fixing the blank "% Attend" column
 
