@@ -13,7 +13,7 @@ echo
 /usr/bin/python3 "$HOME/Projects/watchman/watchman.py" --dry-run --report
 echo
 echo "----------------------------------------------------------------"
-echo "This is the same check that runs by itself every morning at 7:45."
+echo "This is the same check that runs by itself at 3:00 and 8:00 every morning."
 echo "On a normal morning it stays silent; it only messages your phone"
 echo "when something needs you."
 echo
