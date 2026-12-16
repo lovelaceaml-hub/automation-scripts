@@ -268,6 +268,19 @@ def run(force: bool) -> str:
     if not saved:
         raise Stop(f"{week}: server listed no downloadable Sabbath School explanations")
 
+    # Best-effort directory sheet refresh when gdrive CLI is available on PATH
+    sync_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync_wmc_academy.py")
+    py313 = "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3"
+    if os.path.isfile(sync_script) and os.path.isfile(py313):
+        try:
+            ref = subprocess.run([py313, sync_script], capture_output=True, text=True, timeout=300, check=False)
+            if ref.returncode == 0:
+                logging.info("Directory sheet refreshed after Sabbath School sync.")
+            else:
+                logging.info("Skipped directory sheet refresh (gdrive unavailable outside agent session).")
+        except Exception as exc:
+            logging.info("Skipped directory sheet refresh: %s", exc)
+
     state.update(last_success=now.isoformat(timespec="seconds"),
                  last_week=week, last_lessons=saved)
     save_state(state)
