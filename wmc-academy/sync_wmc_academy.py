@@ -427,7 +427,6 @@ def sync_new_items(state: dict, dry_run: bool) -> int:
     """Check live API for any new lessons/assets not yet in state and upload them."""
     token, trans = load_prefs()
     pres = json.loads(fetch_bytes(f"{API_BASE}/presentations?languageGbSn={LANG}", token).decode("utf-8"))
-    refs = json.loads(fetch_bytes(f"{API_BASE}/references?languageGbSn={LANG}", token).decode("utf-8"))
     ss = json.loads(fetch_bytes(f"{API_BASE}/sabbath-school?languageGbSn={LANG}", token).decode("utf-8"))
 
     existing_assets = {

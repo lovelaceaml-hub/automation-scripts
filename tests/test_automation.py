@@ -151,11 +151,11 @@ class SabbathTests(unittest.TestCase):
     def test_missing_explanations_does_not_record_success(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            workspace = root / "Drive"
+            target = root / "Drive"
             state_dir = root / "state"
-            (workspace / sabbath.SECTION).mkdir(parents=True)
+            target.mkdir()
             with (
-                patch.object(sabbath, "WORKSPACE", str(workspace)),
+                patch.object(sabbath, "TARGET_DIR", str(target)),
                 patch.object(sabbath, "STATE_DIR", str(state_dir)),
                 patch.object(sabbath, "load_state", return_value={}),
                 patch.object(sabbath, "read_signin", return_value="fake"),
@@ -165,7 +165,8 @@ class SabbathTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(sabbath.Stop, "no downloadable"):
                     sabbath.run(force=True)
-            self.assertEqual(list(state_dir.iterdir()), [])
+            self.assertEqual(list(target.iterdir()), [])
+            self.assertFalse(state_dir.exists())
         save.assert_not_called()
         copy.assert_not_called()
 
