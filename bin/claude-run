@@ -1,0 +1,296 @@
+#!/usr/bin/python3
+"""claude-run: the one way unattended jobs on this Mac ask Claude a question.
+
+    echo "prompt" | claude-run [--model sonnet] [--timeout 300] [--caller NAME] [-- extra claude flags]
+    claude-run --health [--heartbeat JOB]
+
+The prompt comes on stdin. On success the answer is printed on stdout and the
+exit code is 0. On failure stdout is empty, stderr has one short line saying
+what went wrong, and the exit code says which kind of failure it was:
+
+    0  ok              10  signed out       12  timed out
+    2  bad arguments   11  limit reached    13  any other failure
+    3  claude CLI not found
+
+Sign-in, in this order: CLAUDE_CODE_OAUTH_TOKEN if the caller already set it
+(GitHub Actions); else the long-lived token in Keychain item "claude-unattended"
+when that item exists (made once with `claude setup-token`); else the normal
+`claude` sign-in on this Mac.
+
+Claude runs in a clean environment (no API keys or Claude/Codex session
+variables leak in) and isolated from Anthony's own setup: no CLAUDE.md or
+skills, no connectors, no tools, no saved session. Prompt and answer text are
+never written to any log; the run log holds only time, caller, model, outcome
+and duration.
+
+Python 3.9 (the macOS system python), standard library only.
+"""
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_NO_CLI = 3
+EXIT_SIGNED_OUT = 10
+EXIT_LIMIT = 11
+EXIT_TIMEOUT = 12
+EXIT_OTHER = 13
+
+STATUS = {
+    EXIT_OK: "ok",
+    EXIT_USAGE: "usage",
+    EXIT_NO_CLI: "no-cli",
+    EXIT_SIGNED_OUT: "signed-out",
+    EXIT_LIMIT: "limit-reached",
+    EXIT_TIMEOUT: "timeout",
+    EXIT_OTHER: "failed",
+}
+
+KEYCHAIN_SERVICE = "claude-unattended"
+HOME = Path(os.environ.get("HOME") or Path.home())
+CANDIDATE_BINS = [
+    HOME / ".local/bin/claude",
+    Path("/opt/homebrew/bin/claude"),
+    Path("/usr/local/bin/claude"),
+    HOME / ".claude/local/claude",
+]
+ISOLATION = [
+    "--setting-sources", "",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--no-chrome",
+    "--tools", "",
+]
+HEALTH_PROMPT = "Reply with the single word OK and nothing else."
+
+# Checked against stdout and stderr together, lower-cased, sign-in first:
+# "this login reached its time limit" is a sign-in problem, not a usage limit.
+SIGNED_OUT_MARKERS = (
+    "failed to authenticate", "not logged in", "please run /login", "auth login",
+    "invalid api key", "setup-token", "oauth token", "authentication_error",
+    "token has expired", "token expired", "invalid bearer", "unauthorized",
+)
+LIMIT_MARKERS = (
+    "usage limit", "hit your limit", "limit reached", "rate limit", "rate_limit",
+    "credit balance is too low", "out of extra usage", "quota",
+)
+
+
+def runner_home():
+    return Path(os.environ.get("CLAUDE_RUN_HOME") or HOME / "Automation")
+
+
+def log_path():
+    return Path(os.environ.get("CLAUDE_RUN_LOG") or HOME / "Library/Logs/claude-run/runs.log")
+
+
+def find_claude():
+    override = os.environ.get("CLAUDE_RUN_BIN")
+    candidates = [Path(override)] if override else CANDIDATE_BINS
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def keychain_token():
+    """The long-lived token, or None when the item does not exist or cannot be read."""
+    security = os.environ.get("CLAUDE_RUN_SECURITY", "/usr/bin/security")
+    try:
+        proc = subprocess.run(
+            [security, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+            capture_output=True, text=True, timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    token = proc.stdout.strip() if proc.returncode == 0 else ""
+    return token or None
+
+
+def child_env(source=None):
+    """An empty environment plus an allowlist, and how Claude will sign in."""
+    source = os.environ if source is None else source
+    env = {}
+    for key in ("HOME", "USER", "LOGNAME", "TMPDIR"):
+        if source.get(key):
+            env[key] = source[key]
+    env.setdefault("HOME", str(HOME))
+    env["LANG"] = source.get("LANG") or "en_US.UTF-8"
+    env["TERM"] = "dumb"
+    env["SHELL"] = "/bin/zsh" if Path("/bin/zsh").exists() else "/bin/sh"
+    env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+    if source.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = source["CLAUDE_CODE_OAUTH_TOKEN"]
+        return env, "env-token"
+    token = keychain_token()
+    if token:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+        return env, "keychain-token"
+    return env, "login"
+
+
+def classify(code, stdout, stderr):
+    """Exit code for a finished claude run, plus a line that is safe to show.
+
+    Only a recognised sign-in or limit message is ever repeated. Any other
+    output may be the answer (or the prompt) and is never shown or logged.
+    """
+    text = "\n".join((stdout or "", stderr or ""))
+    low = text.lower()
+    if code == 0 and (stdout or "").strip():
+        # A real answer can mention "rate limit"; only a non-zero exit is classified.
+        return EXIT_OK, ""
+    # Claude prints these errors as the first line of its output. Only that
+    # line may be repeated; a match further down is classified but not shown.
+    first_lines = [_first_line(stdout), _first_line(stderr)]
+    for markers, exit_code in ((SIGNED_OUT_MARKERS, EXIT_SIGNED_OUT), (LIMIT_MARKERS, EXIT_LIMIT)):
+        for line in first_lines:
+            if line and len(line) <= 300 and any(m in line.lower() for m in markers):
+                return exit_code, line
+        if any(m in low for m in markers):
+            return exit_code, ""
+    if code == 0:
+        return EXIT_OTHER, "claude returned an empty answer"
+    return EXIT_OTHER, "claude exited %s (its output is not shown: it may contain the prompt or answer)" % code
+
+
+def _first_line(text):
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def run_claude(prompt, model, timeout, extra_args, bin_path=None):
+    """Returns (exit_code, answer, safe_message, auth_mode, seconds)."""
+    started = time.monotonic()
+    bin_path = bin_path or find_claude()
+    if bin_path is None:
+        return EXIT_NO_CLI, "", "claude CLI not found (looked in %s)" % ", ".join(map(str, CANDIDATE_BINS)), "none", 0.0
+    env, auth = child_env()
+    env["PATH"] = "%s:%s" % (bin_path.parent, env["PATH"])
+    cmd = [str(bin_path), "-p", "--model", model, "--output-format", "text"] + ISOLATION + list(extra_args)
+    try:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, cwd=env.get("TMPDIR") or "/tmp", start_new_session=True, text=True,
+        )
+    except OSError as exc:
+        return EXIT_OTHER, "", "could not start claude: %s" % exc.strerror, auth, time.monotonic() - started
+    try:
+        stdout, stderr = proc.communicate(prompt, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        return EXIT_TIMEOUT, "", "claude did not answer within %s s" % timeout, auth, time.monotonic() - started
+    code, message = classify(proc.returncode, stdout, stderr)
+    answer = stdout if code == EXIT_OK else ""
+    if code == EXIT_SIGNED_OUT and auth == "keychain-token":
+        message = "the token in Keychain item %s was rejected: %s" % (KEYCHAIN_SERVICE, message)
+    return code, answer, message, auth, time.monotonic() - started
+
+
+def _kill_group(proc):
+    for sig, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 3)):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            proc.wait(timeout=wait)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    try:
+        proc.communicate(timeout=1)
+    except Exception:
+        pass
+
+
+def write_log(caller, model, code, auth, seconds):
+    """Metadata only. Failure to log never fails the run."""
+    try:
+        path = log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        row = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "caller": caller, "model": model,
+            "status": STATUS.get(code, str(code)), "auth": auth, "seconds": round(seconds, 1),
+        }
+        with open(path, "a") as handle:
+            handle.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+def write_heartbeat(job, ok, detail):
+    path = runner_home() / "heartbeats.jsonl"
+    row = {"job": job, "ts": time.strftime("%Y-%m-%d %H:%M:%S"), "ok": ok, "detail": detail[:140]}
+    with open(path, "a") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
+def health(args):
+    code, answer, message, auth, seconds = run_claude(HEALTH_PROMPT, args.model or "haiku", args.timeout or 120, [])
+    ok = code == EXIT_OK
+    status = STATUS.get(code, str(code))
+    detail = "%s via %s in %.1f s" % (status, auth, seconds)
+    if not ok and message:
+        detail += ": " + message
+    print(json.dumps({"ok": ok, "status": status, "auth": auth, "seconds": round(seconds, 1),
+                      "answered": bool(answer.strip()), "detail": message}))
+    write_log(args.caller or "health", args.model or "haiku", code, auth, seconds)
+    if args.heartbeat:
+        write_heartbeat(args.heartbeat, ok, detail)
+    return code
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(prog="claude-run", description="Ask Claude one question, unattended.")
+    parser.add_argument("--model", default=None, help="claude model alias (default sonnet; haiku for --health)")
+    parser.add_argument("--timeout", type=float, default=None, help="seconds before the run is stopped (default 300)")
+    parser.add_argument("--caller", default=None, help="name shown in the run log")
+    parser.add_argument("--health", action="store_true", help="send a tiny prompt and report whether Claude answers")
+    parser.add_argument("--heartbeat", metavar="JOB", help="with --health: add a line to ~/Automation/heartbeats.jsonl")
+    if "--" in argv:
+        cut = argv.index("--")
+        own, extra = argv[:cut], argv[cut + 1:]
+    else:
+        own, extra = argv, []
+    args = parser.parse_args(own)
+    args.extra = extra
+    if args.heartbeat and not args.health:
+        parser.error("--heartbeat only works with --health")
+    if args.timeout is not None and args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    return args
+
+
+def main(argv=None):
+    try:
+        args = parse(sys.argv[1:] if argv is None else argv)
+    except SystemExit as exc:
+        return EXIT_OK if exc.code == 0 else EXIT_USAGE
+    if args.health:
+        return health(args)
+    prompt = sys.stdin.read()
+    if not prompt.strip():
+        print("claude-run: no prompt on stdin", file=sys.stderr)
+        return EXIT_USAGE
+    model = args.model or "sonnet"
+    code, answer, message, auth, seconds = run_claude(prompt, model, args.timeout or 300, args.extra)
+    write_log(args.caller or "unknown", model, code, auth, seconds)
+    if code == EXIT_OK:
+        sys.stdout.write(answer)
+        sys.stdout.flush()
+    else:
+        print("claude-run: %s: %s" % (STATUS.get(code, code), message or "no details"), file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
