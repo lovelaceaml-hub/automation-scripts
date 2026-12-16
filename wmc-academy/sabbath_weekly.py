@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html as html_lib
 import json
 import logging
 import os
@@ -33,7 +34,6 @@ import plistlib
 import re
 import subprocess
 import sys
-import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -45,14 +45,33 @@ API = "https://napi.watv.org/academy/v1"
 LANG = "en"
 STATE_DIR = USER_DIRECTORY + "/Library/Application Support/wmc-pull"
 STATE_FILE = os.path.join(STATE_DIR, "sabbath-weekly.json")
-WORKSPACE = (USER_DIRECTORY + "/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com"
-             "/My Drive/Church/WMC Academy/Lesson Library")
-SECTION = "Sabbath School"
-PULL_SCRIPT = USER_DIRECTORY + "/Library/Scripts/wmc_pull.py"
+TARGET_DIR = (USER_DIRECTORY + "/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com"
+              "/My Drive/WMC Academy/5. Sabbath School")
 HEARTBEATS = USER_DIRECTORY + "/Automation/heartbeats.jsonl"
 HEADSUP = USER_DIRECTORY + "/Projects/heads-up/bin/headsup"
 JOB = "wmc-sabbath-weekly"
 EXPIRY_WARN_DAYS = 8
+
+HTML_CSS = """
+:root { --bg:#ffffff; --text:#1f2328; --muted:#59636e; --accent:#7c3aed; --bible-bg:#f6f8fa; --bible-border:#3b82f6; --quote-bg:#fdfaf3; --quote-border:#d97706; --border:#e5e7eb; }
+* { box-sizing:border-box; }
+body { margin:0; padding:28px 20px 64px; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; font-size:16px; line-height:1.72; }
+main { max-width:820px; margin:0 auto; }
+header.doc-header { border-bottom:2px solid var(--border); padding-bottom:16px; margin-bottom:24px; }
+.doc-meta { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; font-size:13px; color:var(--muted); }
+.badge { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:600; color:#fff; background:var(--accent); }
+.badge-light { background:#eef2ff; color:#1e40af; }
+header.doc-header h1 { margin:0; font-size:26px; line-height:1.3; color:#111827; }
+h2,h3,.ac-subtitle { margin-top:28px; margin-bottom:10px; font-size:19px; line-height:1.4; color:#111827; }
+p { margin:0 0 14px; }
+blockquote.ac-bible { margin:16px 0; padding:12px 16px; background:var(--bible-bg); border-left:4px solid var(--bible-border); border-radius:0 6px 6px 0; }
+blockquote.ac-bible p.ac-pos { margin:0 0 4px; font-weight:700; font-size:14px; color:#1d4ed8; }
+blockquote.ac-bible p.ac-verse { margin:0; color:#1f2937; }
+blockquote.ac-quote { margin:16px 0; padding:12px 16px; background:var(--quote-bg); border-left:4px solid var(--quote-border); border-radius:0 6px 6px 0; }
+blockquote.ac-quote p.ac-src { margin:0 0 4px; font-weight:700; font-size:14px; color:#92400e; }
+blockquote.ac-quote p.ac-quotemsg { margin:0; color:#374151; }
+.ac-small-caps { font-variant:small-caps; }
+"""
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)s  %(message)s")
 
@@ -158,15 +177,47 @@ def get(path: str, token: str) -> bytes:
 
 
 def safe_name(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r'[<>:"/\\|?*]', "", text)).strip()[:72].strip()
+    return re.sub(r"\s+", " ", re.sub(r'[<>:"/\\|?*]', "", text)).strip()[:110].strip().rstrip(".")
 
 
-def drive_folder_for(num: int) -> str | None:
-    section = os.path.join(WORKSPACE, SECTION)
-    for entry in os.listdir(section):
-        if re.match(rf"^0*{num} - ", entry) and os.path.isdir(os.path.join(section, entry)):
-            return entry
-    return None
+def read_translations() -> dict:
+    try:
+        with open(PREFS, "rb") as f:
+            return json.loads(plistlib.load(f).get("flutter.i18n.translations.en", "{}"))
+    except Exception:
+        return {}
+
+
+def wrap_html(raw_html: str, title: str, cat_label: str) -> str:
+    body = raw_html.strip()
+    m = re.search(r"<body[^>]*>(.*)</body>", body, re.IGNORECASE | re.DOTALL)
+    if m:
+        body = m.group(1).strip()
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html_lib.escape(title)} — Explanation | WMC Academy</title>
+  <style>{HTML_CSS}</style>
+</head>
+<body>
+  <main>
+    <header class="doc-header">
+      <div class="doc-meta">
+        <span class="badge">Sabbath School</span>
+        <span class="badge badge-light">{html_lib.escape(cat_label)}</span>
+        <span>Explanation</span>
+      </div>
+      <h1>{html_lib.escape(title)}</h1>
+    </header>
+    <article>
+{body}
+    </article>
+  </main>
+</body>
+</html>
+"""
 
 
 def run(force: bool) -> str:
@@ -175,65 +226,52 @@ def run(force: bool) -> str:
     if not due(now, state, force):
         return ""
 
-    if not os.path.isdir(os.path.join(WORKSPACE, SECTION)):
+    if not os.path.isdir(TARGET_DIR):
         raise Stop("Google Drive folder not available",
                    ("Sabbath School download could not reach Google Drive",
                     "Make sure Google Drive is running and signed in. "
                     "It will try again tomorrow at 10 AM."))
 
     token = read_signin()
+    trans = read_translations()
     lessons = json.loads(get(f"/sabbath-school?languageGbSn={LANG}", token))
     if not lessons:
-        raise Stop("server listed no Sabbath School lessons this week")
+        state.update(last_success=now.isoformat(timespec="seconds"),
+                     last_week="none published", last_lessons=[])
+        save_state(state)
+        return "no Sabbath School lessons published this week"
 
     week = f"week {lessons[0].get('weekNo')} (weekId {lessons[0].get('weekId')})"
-    staged = []
-    os.makedirs(STATE_DIR, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="api-docs-", dir=STATE_DIR) as staging:
-        for lesson in lessons:
-            num = int(lesson["id"])
-            explanation = next((a for a in lesson.get("assets", []) if a.get("type") == "explanation"), None)
-            if not explanation:
-                continue
-            body = get(f"/sabbath-schools/{num}/content?languageGbSn={LANG}", token)
-            if len(body) < 50:
-                raise Stop(f"lesson {num} came back empty")
-            folder = os.path.join(staging, "sabbath-schools", f"{num}_{LANG}")
-            os.makedirs(folder, exist_ok=True)
-            with open(os.path.join(folder, "explanation.html"), "wb") as f:
-                f.write(body)
-            if not drive_folder_for(num):
-                os.makedirs(os.path.join(WORKSPACE, SECTION,
-                                         f"{num:03d} - {safe_name(lesson.get('title') or 'Lesson')}"),
-                            exist_ok=True)
-            staged.append(num)
+    saved = []
+    for lesson in lessons:
+        num = int(lesson["id"])
+        explanation = next((a for a in lesson.get("assets", []) if a.get("type") == "explanation"), None)
+        if not explanation:
+            continue
+        body = get(f"/sabbath-schools/{num}/content?languageGbSn={LANG}", token)
+        if len(body) < 50:
+            raise Stop(f"lesson {num} came back empty")
+        cat = trans.get(lesson.get("categoryTransKey", ""), "Lesson")
+        title = (lesson.get("title") or "Lesson").strip()
+        if title.upper().startswith("QUIZ"):
+            fname = f"{num:03d} {safe_name(title)}.html"
+        else:
+            fname = f"{num:03d} [{safe_name(cat)}] {safe_name(title)}.html"
+        out_path = os.path.join(TARGET_DIR, fname)
+        formatted = wrap_html(body.decode("utf-8", errors="replace"), title, cat)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(formatted)
+        if not os.path.isfile(out_path) or os.path.getsize(out_path) < 100:
+            raise Stop(f"lesson {num} did not land cleanly in Drive")
+        saved.append(num)
 
-        if not staged:
-            raise Stop(f"{week}: server listed no downloadable Sabbath School explanations")
-        env = dict(os.environ, WMC_APP_DOCS=staging, WMC_WORKSPACE=WORKSPACE)
-        pull = subprocess.run(["/usr/bin/python3", PULL_SCRIPT], env=env,
-                              capture_output=True, text=True, timeout=600, check=False)
-        if pull.returncode != 0:
-            raise Stop(f"copier exit {pull.returncode}: {(pull.stderr or pull.stdout).strip()[-300:]}")
-
-    missing = []
-    for num in staged:
-        folder = drive_folder_for(num)
-        html_path = os.path.join(WORKSPACE, SECTION, folder or "", "explanation.html")
-        txt_path = os.path.join(WORKSPACE, "Txt", SECTION, f"{folder}.txt")
-        if not folder or not os.path.isfile(html_path) or os.path.getsize(html_path) < 50 \
-                or not os.path.isfile(txt_path):
-            missing.append(num)
-    if missing:
-        raise Stop(f"lessons not confirmed in Drive: {missing}",
-                   ("Sabbath School download incomplete",
-                    f"Lessons {', '.join(map(str, missing))} did not reach Google Drive. "
-                    "It will try again tomorrow at 10 AM."))
+    if not saved:
+        raise Stop(f"{week}: server listed no downloadable Sabbath School explanations")
 
     state.update(last_success=now.isoformat(timespec="seconds"),
-                 last_week=week, last_lessons=staged)
+                 last_week=week, last_lessons=saved)
     save_state(state)
-    return f"{week}: lessons {staged} in Drive"
+    return f"{week}: lessons {saved} saved to WMC Academy/5. Sabbath School"
 
 
 def main() -> int:

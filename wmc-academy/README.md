@@ -1,54 +1,36 @@
-# WMC Academy file pull (placeholder)
+# WMC Academy Automation
 
-`wmc_pull.py` is the Mac job behind LaunchAgent `com.wmcacademy.filepull`. It
-watches the WMC Academy app's three local folders, hashes the app's own files,
-copies new or changed lessons into Drive `Church/WMC Academy`, and writes
-`wmc-filepull` heartbeats (Watchman expects one every 360 minutes). It stays on
-the Mac because its source is the app's local files.
+Canonical Google Drive library: `My Drive/WMC Academy` (`1O9PPWbOPfQA4Fx9gf-OLeNvELDHoloAo`)
+Directory & Overview Sheet: `WMC Academy Directory 2026` (`1Bf1RIzXNDNg4KLuk-sH0Fr5a_ydDfgLPlALVd_gBki4`)
 
-The script itself is not in this folder yet: it lives at
-`~/Library/Scripts/wmc_pull.py`, which the cloud session that prepared this
-folder could not read. It will be added from the Mac:
+## Layout
+- `1. My Sheep/` (+ `Audio/`)
+- `2. Sermon Preaching/` (+ `Audio/`, `Video/`)
+- `3. M.U. and Truth/` (+ `Audio/`, `Video/`)
+- `4. Edu. Resources/`
+- `5. Sabbath School/`
 
-1. Copy `~/Library/Scripts/wmc_pull.py` and
-   `~/Library/LaunchAgents/com.wmcacademy.filepull.plist` here.
-2. Before committing, scan both for secrets and personal paths; add the
-   script's state and log files to `.gitignore`.
-3. Smallest change on the Mac: replace `~/Library/Scripts/wmc_pull.py` with a
-   symlink to `~/Automation/wmc-academy/wmc_pull.py`, so the LaunchAgent and
-   its interpreter (and any privacy permission attached to it) stay the same.
-4. `launchctl kickstart -k gui/$(id -u)/com.wmcacademy.filepull` and check for a
-   new `wmc-filepull` heartbeat with `ok`.
-5. Follow-up (separate change): make the script refuse to create its Drive
-   destination when the Drive root is not mounted (a stray dated Drive folder
-   from 2026-08-05 matches this job's old path).
+## Scripts
 
-Rollback: remove the symlink and put the original file back (it is kept as
-`wmc_pull.py.pre-repo` during step 3).
+### `sync_wmc_academy.py` (One-command full sync + sheet refresh)
+Checks the live WMC Academy V2 API (`napi.watv.org/academy/v1`), downloads any new assets, formats HTML to match the app, uploads to the flat `My Drive/WMC Academy` folders, and updates `WMC Academy Directory 2026` in place (including `Bible Verses` sorted Genesis to Revelation and `Verse Summary`).
 
-## Weekly Sabbath School download (added October 14, 2026)
+```bash
+python3 ~/Automation/wmc-academy/sync_wmc_academy.py --dry-run
+python3 ~/Automation/wmc-academy/sync_wmc_academy.py
+python3 ~/Automation/wmc-academy/sync_wmc_academy.py --rebuild-sheet-only
+```
 
-`sabbath_weekly.py` runs from LaunchAgent `com.anthony.wmc-sabbath-weekly`
-(copy of the plist in this folder) every day at 10:00 AM. It does real work on
-Mondays. It retries after a missed or incomplete download until the week's
-lessons are confirmed in Drive.
+State file: `~/Library/Application Support/wmc-pull/wmc_academy_sync_state.json`
 
-- Reads the sign-in the WMC Academy V2 app saved on this Mac and uses it only
-  to call `napi.watv.org`. It never prints, logs or stores it (Anthony's
-  approval, October 14, 2026).
-- Downloads the current week's lessons. The server only serves the current
-  week, so a missed week cannot be recovered later.
-- Saves to Drive `Church/WMC Academy/Lesson Library/Sabbath School/NNN - Title`
-  plus `Txt/Sabbath School`, by running `wmc_pull.py` on a staging copy.
-- Heartbeat job `wmc-sabbath-weekly`. A Heads Up dialog appears when the app
-  is signed out, the sign-in expires within 8 days (it lasts 30 days from the
-  last app sign-in), or Drive is unreachable.
-- Run it by hand: `/usr/bin/python3 -I ~/Automation/wmc-academy/sabbath_weekly.py --now`
+### `sabbath_weekly.py` (Weekly Sabbath School LaunchAgent)
+Runs from LaunchAgent `com.anthony.wmc-sabbath-weekly` daily at 10:00 AM (does work on Mondays or catches up if Monday was missed).
+
+- Reads the sign-in JWT saved by the WMC Academy V2 app on this Mac (never prints, logs, or stores it).
+- Saves formatted HTML lessons directly to `My Drive/WMC Academy/5. Sabbath School/<num> [<Category>] <Title>.html`.
+- Writes heartbeat job `wmc-sabbath-weekly` and raises a Heads Up dialog if signed out, expiring within 8 days, or Drive is unreachable.
+- Manual run: `/usr/bin/python3 -I ~/Automation/wmc-academy/sabbath_weekly.py --now`
 - Log: `~/Library/Logs/wmc-sabbath-weekly.log`
 
-The LaunchAgent calls `/usr/bin/python3` directly instead of a named launcher:
-a launcher script was refused by macOS when reading the app's container,
-while `/usr/bin/python3` already has that access (same as `com.wmcacademy.filepull`).
-
-Since October 14, 2026 `com.wmcacademy.filepull` also sets `WMC_WORKSPACE`
-to `Church/WMC Academy/Lesson Library` in its LaunchAgent.
+## Retired: `com.wmcacademy.filepull`
+Unloaded on December 15, 2026 and marked `"loaded": false` in `~/.claude/scripts/fleet-manifest.json` so it does not recreate the retired `Church/WMC Academy/Lesson Library` duplicate folders. Replaced by `sync_wmc_academy.py` and `sabbath_weekly.py`.
