@@ -6,6 +6,7 @@
 | Attendance sheet | [Ingest and repair](attendance-ingest/README.md) |
 | Session log archive | [Mac launch agent](session-log-archive/README.md) |
 | Sabbath School download | [WMC Academy setup](wmc-academy/README.md) |
+| Claude for unattended jobs | [Claude runner](claude-runner/README.md) (`bin/claude-run`) and its daily health check |
 
 `launchers/` contains Mac entry points for several jobs in other checkouts.
 `dashboard/Refresh Dashboard.command` runs the separate Watchman project.
