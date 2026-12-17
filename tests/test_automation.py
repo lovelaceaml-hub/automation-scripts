@@ -1,6 +1,8 @@
+import argparse
 import importlib.util
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -145,6 +147,52 @@ class ArchiveTests(unittest.TestCase):
                     self.assertTrue(extra_log.is_file())
                     if failure == "new file":
                         self.assertEqual(added_log.read_text(encoding="utf-8"), "unarchived")
+
+    def test_archive_catches_up_once_and_then_waits_for_the_next_sunday(self):
+        args = argparse.Namespace(command="run")
+        # (last success, this start, should it run) in local time
+        cases = (
+            (None, (2026, 12, 16, 9), True),                    # never ran
+            ((2026, 12, 6, 2), (2026, 12, 16, 9), True),        # missed December 13
+            ((2026, 12, 13, 3), (2026, 12, 16, 9), False),      # a restart midweek
+            ((2026, 12, 16, 9), (2026, 12, 20, 2), True),       # caught up, then Sunday as usual
+            ((2026, 12, 13, 3), (2026, 12, 19, 23), False),     # Saturday night
+        )
+        for last, now, expected in cases:
+            with self.subTest(last=last, now=now), tempfile.TemporaryDirectory() as directory:
+                stamp = os.path.join(directory, "last-success")
+                clock = time.mktime((*now, 30, 0, 0, 0, -1))
+                if last:
+                    Path(stamp).touch()
+                    os.utime(stamp, (time.mktime((*last, 30, 0, 0, 0, -1)),) * 2)
+                with (
+                    patch.object(archive, "LAST_OK", stamp),
+                    patch.object(archive, "RUNLOG", os.path.join(directory, "run-log.txt")),
+                    patch.object(archive, "HEARTBEAT", os.path.join(directory, "heartbeats.jsonl")),
+                    patch.object(archive.os, "nice"),
+                    patch.object(archive.os, "getloadavg", return_value=(1, 1, 1)),
+                    patch.object(archive.time, "localtime", side_effect=lambda *a, real=time.localtime: real(*(a or (clock,)))),
+                    patch.object(archive, "scan", return_value={}),
+                    patch.object(archive, "archive_new", return_value=0) as archived,
+                    patch.object(archive, "move_verified", return_value=(0, 0, {})),
+                ):
+                    self.assertEqual(archive.run_command(args), 0)
+                self.assertEqual(archived.called, expected)
+                self.assertEqual(os.path.exists(os.path.join(directory, "heartbeats.jsonl")), expected)
+
+    def test_a_failed_archive_is_tried_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stamp = os.path.join(directory, "last-success")
+            with (
+                patch.object(archive, "LAST_OK", stamp),
+                patch.object(archive.os, "nice"),
+                patch.object(archive.os, "getloadavg", return_value=(1, 1, 1)),
+                patch.object(archive, "scan", return_value={}),
+                patch.object(archive, "archive_new", side_effect=archive.Stop("no upload")),
+                self.assertRaises(archive.Stop),
+            ):
+                archive.run_command(argparse.Namespace(command="run"))
+            self.assertFalse(os.path.exists(stamp))
 
 
 class SabbathTests(unittest.TestCase):
