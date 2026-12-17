@@ -42,6 +42,7 @@ RUNLOG = STATE + "/run-log.txt"
 IDLE_DAYS = 7
 LOAD_LIMIT = 20
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+LAST_OK = STATE + "/last-success"
 KEY_ITEM = "claude-session-log-archive-weekly"
 
 
@@ -516,6 +517,13 @@ def main():
         return 1
 
 
+def done_this_week():
+    """True when a full run has succeeded since Sunday began, so a restart does not repeat it."""
+    now = time.localtime()
+    sunday = time.mktime((now.tm_year, now.tm_mon, now.tm_mday - (now.tm_wday + 1) % 7, 0, 0, 0, 0, 0, -1))
+    return os.path.exists(LAST_OK) and os.path.getmtime(LAST_OK) >= sunday
+
+
 def run_command(args):
     os.nice(19)
     if args.command == "index-first":
@@ -526,6 +534,8 @@ def run_command(args):
         move_verified(scan(), dry=True)
     elif args.command == "archive":
         archive_new(scan())
+    elif done_this_week():
+        say("already done this week")
     else:
         for _ in range(24):
             if os.getloadavg()[0] < LOAD_LIMIT:
@@ -536,6 +546,8 @@ def run_command(args):
         added = archive_new(scan())
         moved, size, _ = move_verified(scan())
         heartbeat(True, f"archived {added} files, moved {moved} sessions ({size / 2**30:.1f} GB) to Trash")
+        with open(LAST_OK, "w"):
+            pass
     return 0
 
 

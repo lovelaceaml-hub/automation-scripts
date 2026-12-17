@@ -5,6 +5,7 @@
   <key>Label</key><string>com.anthony.session-log-archive</string>
   <key>ProgramArguments</key><array><string>/Users/anthony/Automation/launchers/Session Log Archive</string></array>
   <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>2</integer><key>Minute</key><integer>15</integer></dict>
+  <key>RunAtLoad</key><true/>
   <key>Nice</key><integer>19</integer>
   <key>LowPriorityIO</key><true/>
   <key>StandardOutPath</key><string>/Users/anthony/Library/Logs/session-log-archive/run.log</string>

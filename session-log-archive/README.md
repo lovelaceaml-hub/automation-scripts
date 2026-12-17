@@ -2,6 +2,8 @@
 
 Every Sunday at 2:15 AM this sends new Claude session logs to Google Drive, encrypted, then moves the originals to the Trash.
 
+If the Mac was off then, it catches up at the next login. Once a run has succeeded, it does nothing more until the next Sunday.
+
 It is a Mac job because the logs exist only on this Mac and may hold patient details, so they must be encrypted here.
 
 - **Drive folder:** lovelace.aml `My Drive/Archive/AI Session Logs`. Each archive has a checksum file beside it.
